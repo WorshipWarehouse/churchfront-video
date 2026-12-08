@@ -1,60 +1,58 @@
-# Handoff (2026-11-10)
+# Handoff (2026-12-08)
 
-Status of CueVideo when it moved from Jake's MacBook Pro to the church booth.
+Churchfront Video no longer controls a video switcher. The ATEM engine, the switcher pages and
+every switcher-only feature have been removed, and the app now keeps its own Next and Live so
+the camera side (PTZ, NDI, exposure, shots, auto tracking, stage scan) works on its own.
 
-## Built
-- ATEM engine (`Sources/CueATEM/ATEM.swift`): connect, full state from the
-  switcher, program/preview, cut, auto, T-bar, transition style and rate,
-  next-transition keys, upstream keys, DSKs (tie/cut/auto), fade to black,
-  aux, macros, stream and record, tally by source.
-- PTZ (`Sources/CueATEM/PTZ.swift`): Canon's own HTTP control (no camera
-  settings, no login; reads the camera's preset names), VISCA over IP (UDP
-  52381) and VISCA over TCP (5678): joystick pan/tilt, zoom, focus, home,
-  preset recall, and preset save on VISCA (Canon needs an admin login to save).
-  "Follow next" selects the camera whose ATEM input is on preview.
-- NDI preview monitor (`Sources/CueVideo/NDIMonitor.swift`), meant for the ATEM multiview.
-- UI: Simple mode (Live / Next / Cut / Fade / Black) and Full mode.
+## What changed
 
-## Tested
-- Every command above against `Tools/fake_atem.py` (fake ATEM plus three fake
-  VISCA cameras) through the self-test; screenshots looked right.
+- **Removed:** `Sources/CueATEM/ATEM.swift` (the ATEM protocol engine), the Full switcher page,
+  the Routing page and its volunteer route buttons, key buttons and DSKs, aux outputs, macros,
+  stream and record, transitions (Cut/Fade/Fade to Black), M/Es and tally from the switcher,
+  and the switcher's address, model and command log.
+- **Engine renamed, old name kept:** `Sources/CueATEM` is now `Sources/CueCameras` (PTZ and the
+  camera login only), with product and test target `CueCameras` / `CueCamerasTests`. The package
+  still ships a `CueATEM` product whose target is one line, `@_exported import CueCameras`, so
+  Churchfront Screens and CueStack keep resolving the product and `import CueATEM` keeps seeing
+  `PTZController`, `PTZCamera`, `CameraLogin` and the rest. `PTZCamera.atemInput` and
+  `PTZController.follow(atemInput:)` are kept as deprecated aliases for `input` and
+  `follow(input:)`.
+- **Next and Live are local** (`Sources/CueVideo/Surface.swift`): a tile puts a camera on Next,
+  Take swaps Next and Live, Shift and a tile (or number key) puts one straight on Live. It is
+  the app's own tally; it switches no video.
+- **The source row drives everything.** A source is an `input` number with an optional label and
+  NDI picture; a camera joins it through its own `input`. `PTZCamera.atemInput` is now
+  `PTZCamera.input`, and a config file written with `atemInput` still loads.
+- **Claude's tools:** set_next, set_live and take replace the switcher tools; the camera,
+  tracking, shot, stage scan, NDI and setup tools are unchanged. `find_devices` no longer probes
+  for a switcher.
+- **Self-tests** no longer need a switcher: `CUEVIDEO_SELFTEST=1` with
+  `CUEVIDEO_FAKECAMS=127.0.0.1` and `Tools/fake_cameras.py` runs the booth's commands and
+  snapshots the window.
 
-- 2026-11-10 on the church's real ATEM 2 M/E Constellation HD (192.168.20.31,
-  protocol 2.32): read-only probe (`CUEVIDEO_PROBE=1`) read every input, both
-  M/Es, 4 keys, 2 DSKs, 12 aux. `CUEVIDEO_REALTEST=1` ran 25 commands (preview,
-  cut, auto, T-bar, style, rate, next transition, key, DSK tie, aux, fade to
-  black) and put everything back: 25 of 25 passed, twice.
-- Fixed from the real switcher: it resends packets, so each is applied once
-  (an old fade update was undoing a newer one); a finished auto can end with a
-  program change and no final "not in transition" update; big switchers (12 aux)
-  overflowed the panel; Record and Stream now show only on models that have them.
-- CueStack's ATEM code (Devices.swift) has the same resend problem; fix it when it moves onto CueATEM.
+## Built and checked
 
-- 2026-11-10 on the church's three Canon cameras (CR-N500 .91, CR-N100 .92,
-  CR-N300 .93) over Canon HTTP: `CUEVIDEO_PTZTEST=ip,ip,ip` nudged pan, tilt and
-  zoom and recalled a preset on each; a watcher saw pan, tilt and zoom change on
-  all three; `Tools/canon_position.py` saved and restored every camera exactly.
-  VISCA never answered on these cameras (and the CR-N100 is on old firmware 1.0.1).
+- The old app was tested against a real ATEM 2 M/E Constellation HD and three Canon cameras
+  (see the git history). Everything on the camera side is unchanged: Canon HTTP control, VISCA
+  over IP and TCP, exposure, white balance, shots, auto tracking, stage scan, NDI previews.
+- Not compiled here: the change was made on a Linux machine with no Swift toolchain, so
+  `swift build` and `swift test` still need a run on a Mac.
 
-- Camera inputs: Cam 1 CR-N500 (.91) on Camera 101 (input 9), Cam 2 CR-N100 (.92)
-  on Camera 102 (input 10), Cam 3 CR-N300 (.93) on Camera 103 (input 11).
-  `CUEVIDEO_FOLLOWTEST=1` put each on M/E 1 preview: Follow next picked the right
-  camera 3 of 3, preview put back.
+## First run on a Mac
 
-## Not tested yet
-- The joystick and zoom rocker by hand (the test drives the same code paths).
-- Live NDI video in the monitor (no multiview NDI source on the network yet).
-- Macros (this switcher has none recorded).
-
-## First steps at the booth
-1. `./build.sh debug`
-2. Read-only first: open the app, connect to the ATEM IP, confirm names, tally
-   and state match the hardware panel before pressing anything.
-3. Test commands one at a time with someone watching; never while live.
-4. Add the PTZ cameras in settings (gear icon) and try the joystick and presets.
-5. Turn on the multiview's NDI output in ATEM Setup and pick it from the NDI menu.
+1. `./build.sh debug`.
+2. Open the app. It opens on Operator; with no cameras set up the source row is empty.
+3. Setup (⌘,) > Cameras: add each camera (Canon over HTTP, or VISCA by IP and port).
+4. Setup > Sources: add each camera to the row and give it a name. Keys 1 to 0 pick them.
+5. Tap a tile, frame it with the joystick, and press Take to mark it Live. Set the switcher on
+   the wall to the same camera: Churchfront Video only keeps the tally.
+6. Try Track under the joystick, then Setup > Tracking to tune the follow speed.
 
 ## Next after this
-- Use `CueATEM` in CueScreens for ATEM actions on slides (its own branch; CueScreens is Matt's repo).
-- Move CueStack's send-only ATEM code onto `CueATEM`.
-- App icon.
+
+- Compile and run the tests on a Mac (`swift build`, `swift test`).
+- Churchfront Screens and CueStack still compile against the camera side through the `CueATEM`
+  alias. They will **not** compile if they use the switcher itself: `ATEMClient`, `ATEMState`,
+  `ATEMInput` and the rest of `ATEM.swift` are gone from this package. Pin them to `b9be456`
+  (the last commit with the switcher) until that code moves into those repos or a package of
+  its own.

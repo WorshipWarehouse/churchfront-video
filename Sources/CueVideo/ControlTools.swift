@@ -1,21 +1,21 @@
 import Foundation
 import AppKit
-import CueATEM
+import CueCameras
 
 /// Everything a person can do in CueVideo's windows, as tools for Claude (through the
 /// CueVideo MCP server and ControlServer). One place defines both the tool list and what
 /// each tool does, so the two can't drift apart.
 ///
-/// Sources can be named by input number or by any of their names (the volunteer label,
-/// a camera's name, or the switcher's long or short name). Cameras can be named by name,
-/// IP address or switcher input; left out, a camera tool acts on the camera that's on Next,
-/// just like the volunteer screen. A camera that's on Live won't move or change unless the
-/// call says allow_live: true.
+/// There is no switcher: Next and Live are the app's own tally. Sources are named by their
+/// number in the operator's row, or by their label or camera name. Cameras can be named by
+/// name, IP address or source number; left out, a camera tool acts on the camera on Next, just
+/// like the operator screen. A camera that's on Live won't move or change unless the call says
+/// allow_live: true.
 enum ControlTools {
     typealias Done = ([String: Any]) -> Void
 
     static var booth: Booth { Booth.shared }
-    static var atem: ATEMClient { booth.atem }
+    static var surface: Surface { booth.surface }
     static var ptz: PTZController { booth.ptz }
     static var store: ConfigStore { booth.store }
 
@@ -32,29 +32,22 @@ enum ControlTools {
     private static func choice(_ d: String, _ values: [String]) -> [String: Any] { ["type": "string", "enum": values, "description": d] }
     private static func any(_ d: String) -> [String: Any] { ["type": ["string", "integer"], "description": d] }
 
-    private static let source = any("Input number, or a name: the volunteer label, camera name, or the switcher's long or short name.")
-    private static let camera = any("Camera name, IP address or switcher input. Leave out for the camera on Next.")
-    private static let me = int("M/E, counted from 1. Leave out for the M/E volunteers run.")
+    private static let source = any("A source number from the operator's row, or a name: its label or the camera's name.")
+    private static let camera = any("Camera name, IP address or source number. Leave out for the camera on Next.")
     private static let allowLive = bool("Required as true to change a camera that's on Live (program).")
 
     static let definitions: [[String: Any]] = [
         // Status and setup
-        tool("get_status", "Everything Churchfront Video knows right now: switcher connection, what's Live and Next on each M/E, keys, DSKs, aux, macros, recording and streaming, every source, the volunteer source row and key buttons, and each camera's connection, control, exposure, saved shots and on-camera presets."),
-        tool("get_config", "The setup as saved in Churchfront Video's config file (JSON): switcher address, volunteer M/E, source row, key buttons, cameras and their saved shots."),
-        tool("update_config", "Change the setup. Give any of the top-level fields (atemHost, me, sources, keys, cameras, trackSpeed 0.5 to 4, ptzSpeed 0.25 to 2 (manual camera control speed), trackTilt, trackZoom). Sources and keys take an optional ndi: an NDI source name from list_ndi_sources. pictures ({input number: NDI source name}, a live picture for a switcher input that is not in sources, such as a stage display). Routing: mixNames (what each M/E is for, from M/E 1), screens ([{name, aux: [numbers from 1], note, volunteer, pinned (a small preview in the top bar)}]), routes (volunteer routing buttons: [{label, set: [{aux, source}]}], source as an input number; M/E 1 program is 10010, M/E 2 program 10020); each one given replaces that whole field. Read get_config first and send back the edited field.",
+        tool("get_status", "Everything Churchfront Video knows right now: what's Live and Next, the operator's source row, and each camera's connection, control, exposure, saved shots, on-camera presets and tracking."),
+        tool("get_config", "The setup as saved in Churchfront Video's config file (JSON): the source row, the cameras and their saved shots, and the tracking and camera-control settings."),
+        tool("update_config", "Change the setup. Give any of the top-level fields (sources, cameras, trackSpeed 0.5 to 4, ptzSpeed 0.25 to 2 (manual camera control speed), trackTilt, trackZoom, framing, trackTuning). A source takes an optional ndi: an NDI source name from list_ndi_sources, for a source that has no picture of its own. Each field given replaces that whole field. Read get_config first and send back the edited field.",
              ["config": ["type": "object", "description": "Fields to replace, in the config file's format."]], required: ["config"]),
-        tool("show_window", "Show a view of Churchfront Video's window on screen: operator (the booth screen, also called main), or a page of the Engineer view: scan (stage scan), routing, switcher (the full switcher), setup or status.", ["window": choice("Which view or page.", ["operator", "main", "scan", "routing", "switcher", "setup", "status"])], required: ["window"]),
+        tool("show_window", "Show a view of Churchfront Video's window on screen: operator (the booth screen, also called main), or a page of the Engineer view: scan (stage scan), setup or status.", ["window": choice("Which view or page.", ["operator", "main", "scan", "setup", "status"])], required: ["window"]),
 
-        // Volunteer screen
-        tool("set_next", "Put a source on Next (preview), like tapping its tile.", ["source": source, "me": me], required: ["source"]),
-        tool("set_live", "Put a source straight on Live (program) with no transition, like Shift plus its number key.", ["source": source, "me": me], required: ["source"]),
-        tool("cut", "Switch Next to Live instantly (Cut).", ["me": me]),
-        tool("fade", "Fade from Live to Next (Fade, the auto transition).", ["me": me]),
-        tool("fade_to_black", "Fade everything to black, or back up if already black (Black).", ["me": me]),
-        tool("set_key_button", "Turn one of the volunteer key buttons (such as Lower thirds) on or off. Leave out on to toggle.",
-             ["button": str("The button's label, such as Lower thirds."), "on": bool("true to put it on air, false to take it off.")], required: ["button"]),
-        tool("set_recording", "Start or stop the switcher's recording.", ["on": bool("true to record.")], required: ["on"]),
-        tool("set_streaming", "Start or stop the switcher's stream.", ["on": bool("true to stream.")], required: ["on"]),
+        // The operator's Next and Live
+        tool("set_next", "Put a source on Next, like tapping its tile. The joystick, exposure, saved shots and auto tracking act on the camera there.", ["source": source], required: ["source"]),
+        tool("set_live", "Put a source straight on Live with nothing in between, like Shift and its number key.", ["source": source], required: ["source"]),
+        tool("take", "Take Next to Live, like the Take button. They swap, so the source that was live is left on Next. This is only Churchfront Video's own tally: the person still has to set their switcher to the same camera."),
 
         // Cameras
         tool("camera_move", "Pan and tilt a camera for a short time, like holding the joystick, then stop. Speeds run -1 to 1 (right and up are positive); small values are slow and smooth.",
@@ -65,14 +58,9 @@ enum ControlTools {
         tool("camera_stop", "Stop any pan, tilt and zoom on a camera.", ["camera": camera]),
         tool("camera_focus", "Focus a camera: once (one-shot autofocus, like the Focus button), auto, or manual.",
              ["camera": camera, "mode": choice("Focus mode.", ["once", "auto", "manual"]), "allow_live": allowLive], required: ["mode"]),
-        tool("get_routing", "Video routing in plain words: what each M/E mix is for and shows, every aux output with the screen it feeds, its wiring note and the picture it gets now, and the volunteer routing buttons (lit or not)."),
-        tool("route_screen", "Send a picture to a screen (all of its linked aux outputs) or to one aux. Changes what that screen shows right away. Screens hidden from volunteers (encoders, recorders, patch bay feeds) need allow_hidden: true; confirm with the person first, since one may feed the live stream.",
-             ["screen": any("Screen name, or aux number (from 1)."), "source": any("Input number or name, a mix name (such as Live stream or Side screens), or M/E 1 / M/E 2 (their program). Add 'preview' for an M/E's preview."),
-              "allow_hidden": bool("Required as true to change a screen hidden from volunteers.")], required: ["screen", "source"]),
-        tool("run_route_button", "Press one of the volunteer routing buttons, by label.", ["button": str("The button's label.")], required: ["button"]),
-        tool("find_devices", "Find the switcher and cameras on this Mac's network, for first-time setup: ATEM switchers (they answer on UDP 9910), Canon PTZ cameras (their HTTP control page), and everything announcing itself over Bonjour (NDI sources, which include most PTZOptics and BirdDog cameras, Blackmagic devices, device web pages), each with its IP address. Takes about 4 seconds and changes nothing. Then confirm with the person which is which and save it with update_config (atemHost, cameras with name, host, proto and atemInput)."),
-        tool("list_ndi_sources", "The NDI sources on the network now, by their exact names, for the ndi field of a volunteer source (a picture for its tile and the Next and Live monitors, such as Churchfront Screens' graphics) or of a key button (a picture with alpha laid over Next and Live when that key is on them, such as Churchfront Screens' lower thirds). Set them with update_config."),
-        tool("start_tracking", "Auto tracking: make a camera follow a person, by watching its preview picture (a Canon's own, or for other cameras the NDI picture set for their switcher input). It frames them as a broadcast follow shot: shoulders up, waist up or full length (the shot the camera is closest to unless shot is given), eyes near the upper third, lead room on the side they face or walk toward, eased pan and tilt, and slow zooms to hold the size. Picks the person nearest the middle, or nearest x/y if given (0 to 1 across and down the picture), or with person, someone labelled in the last stage scan, by name, wherever they are in the shot. It keeps to that person by what they look like, so it stays with them when people cross and waits for them after losing sight. Waits up to 4 seconds for someone to be found. Any manual pan, tilt, shot or preset stops tracking; a manual zoom keeps it and holds the new size.",
+        tool("find_devices", "Find the cameras on this Mac's network, for first-time setup: Canon PTZ cameras (their HTTP control page) and everything announcing itself over Bonjour (NDI sources, which include most PTZOptics and BirdDog cameras, and device web pages), each with its IP address. Takes about 4 seconds and changes nothing. Then confirm with the person which is which and save it with update_config (cameras with name, host, proto and input)."),
+        tool("list_ndi_sources", "The NDI sources on the network now, by their exact names, for the ndi field of a source in the row (a picture for its tile and the Next and Live monitors, for a camera that doesn't send its own). Set them with update_config."),
+        tool("start_tracking", "Auto tracking: make a camera follow a person, by watching its preview picture (a Canon's own, or for other cameras the NDI picture set for their source). It frames them as a broadcast follow shot: shoulders up, waist up or full length (the shot the camera is closest to unless shot is given), eyes near the upper third, lead room on the side they face or walk toward, eased pan and tilt, and slow zooms to hold the size. Picks the person nearest the middle, or nearest x/y if given (0 to 1 across and down the picture), or with person, someone labelled in the last stage scan, by name, wherever they are in the shot. It keeps to that person by what they look like, so it stays with them when people cross and waits for them after losing sight. Waits up to 4 seconds for someone to be found. Any manual pan, tilt, shot or preset stops tracking; a manual zoom keeps it and holds the new size.",
              ["camera": camera, "shot": choice("Follow shot size.", ["shoulders", "waist", "full"]), "x": num("0 (left) to 1 (right) across the picture."), "y": num("0 (top) to 1 (bottom) down the picture."), "person": str("A name given in the last stage scan (get_status lists them)."), "allow_live": allowLive]),
         tool("scan_stage", "Stage scan, for before a service with everyone in place: each Canon camera that isn't on Live, tracking or out of Churchfront Video's control goes to a wide shot (its shot named Stage or Wide, else where it points now zoomed all the way out), Churchfront Video finds the people in it and works out the shot that frames each one from that camera, and the camera goes back. Returns every person each camera saw, with a number, a small picture, the proposed shot, and a letter: the same letter is a guess (by their look) at the same person on another camera. Nothing is saved until label_stage_scan. This moves cameras, so confirm with the person first.",
              ["cameras": ["type": "array", "items": ["type": ["string", "integer"]], "description": "Cameras to scan. Leave out for all."],
@@ -96,7 +84,7 @@ enum ControlTools {
              ["camera": camera, "gain": int("Tenths of a dB."), "shutter": int("Shutter speed denominator."), "iris": int("f-number times 100."),
               "white_balance": any("auto, daylight, tungsten, or kelvin as a number such as 4300."),
               "auto": bool("Auto exposure: the camera sets gain, shutter and iris itself. Not with gain, shutter or iris."), "allow_live": allowLive]),
-        tool("camera_snapshots", "A still picture from each camera Churchfront Video has a picture for (or the ones named): Canon cameras, and others with an NDI picture set for their switcher input (that one is NDI's small preview, about 640 wide). With color measurements, to compare and match them: average red, green and blue, the color cast (red÷green and blue÷green; balanced is about 1), brightness (0 to 255), and the share of the picture clipped to white or crushed to black. Point the cameras at the same scene to compare fairly. Fix differences with set_exposure or match_exposure.",
+        tool("camera_snapshots", "A still picture from each camera Churchfront Video has a picture for (or the ones named): Canon cameras, and others with an NDI picture set for their source (that one is NDI's small preview, about 640 wide). With color measurements, to compare and match them: average red, green and blue, the color cast (red÷green and blue÷green; balanced is about 1), brightness (0 to 255), and the share of the picture clipped to white or crushed to black. Point the cameras at the same scene to compare fairly. Fix differences with set_exposure or match_exposure.",
              ["cameras": ["type": "array", "items": ["type": ["string", "integer"]], "description": "Cameras to look at. Leave out for all."],
               "pictures": bool("Include the pictures themselves (default true). False gives only the measurements.")]),
         tool("match_exposure", "Make cameras match one camera's exposure: copies gain, shutter, iris and white balance (or only the settings named) from one camera to the others, each value snapped to the nearest the other camera accepts (models differ). Leave out to for every other camera. Cameras on Live are skipped unless allow_live is true.",
@@ -115,20 +103,6 @@ enum ControlTools {
         tool("delete_camera_preset", "Delete a preset stored on the camera itself, for every controller. Can't be undone. Needs the camera admin login saved in Setup.",
              ["camera": camera, "preset": any("Preset number or name.")], required: ["preset"]),
 
-        // Full switcher
-        tool("switcher_set_program", "Full switcher: put a source on program on any M/E.", ["source": source, "me": me], required: ["source"]),
-        tool("switcher_set_preview", "Full switcher: put a source on preview on any M/E.", ["source": source, "me": me], required: ["source"]),
-        tool("set_transition_style", "Full switcher: transition style.", ["me": me, "style": choice("Style.", ["mix", "dip", "wipe", "dve"])], required: ["style"]),
-        tool("set_mix_rate", "Full switcher: mix transition length in frames (30 = 1 second at 30 fps).", ["me": me, "frames": int("1 to 250.")], required: ["frames"]),
-        tool("set_tbar", "Full switcher: move the T-bar, 0 to 1.", ["me": me, "position": num("0 to 1.")], required: ["position"]),
-        tool("set_next_transition", "Full switcher: what the next transition takes: background and/or upstream keys.",
-             ["me": me, "background": bool("Include the background."), "keys": ["type": "array", "items": ["type": "integer"], "description": "Keys to include, counted from 1."]]),
-        tool("set_upstream_key", "Full switcher: put an upstream key on or off air.", ["me": me, "keyer": int("Key, counted from 1."), "on": bool("On air.")], required: ["keyer", "on"]),
-        tool("dsk", "Full switcher: a downstream key. on/off cut it, auto fades it, tie_on/tie_off tie it to the next transition.",
-             ["dsk": int("DSK, counted from 1."), "action": choice("What to do.", ["on", "off", "auto", "tie_on", "tie_off"])], required: ["dsk", "action"]),
-        tool("set_aux", "Full switcher: route a source to an aux output.", ["aux": int("Aux, counted from 1."), "source": source], required: ["aux", "source"]),
-        tool("run_macro", "Full switcher: run a recorded macro.", ["macro": any("Macro number (from 1) or name.")], required: ["macro"]),
-        tool("stop_macro", "Full switcher: stop the running macro."),
     ]
 
     // MARK: Running a tool
@@ -149,14 +123,13 @@ enum ControlTools {
     private static func ok(_ what: String, _ extra: [String: Any] = [:]) -> [String: Any] { extra.merging(["ok": true, "done": what]) { a, _ in a } }
 
     private static func run(_ name: String, _ a: [String: Any], _ done: @escaping Done) throws {
-        let s = atem.state
         switch name {
         case "get_status": done(status())
         case "get_config": done(["config": try configObject(), "file": store.url.path])
         case "update_config":
             guard let patch = a["config"] as? [String: Any] else { throw fail("Give config as an object.") }
             var obj = try configObject()
-            for (k, v) in patch where ["atemHost", "me", "sources", "keys", "cameras", "trackSpeed", "ptzSpeed", "framing", "trackTuning", "trackTilt", "trackZoom", "mixNames", "pictures", "screens", "routes"].contains(k) { obj[k] = v }
+            for (k, v) in patch where ["sources", "cameras", "trackSpeed", "ptzSpeed", "framing", "trackTuning", "trackTilt", "trackZoom"].contains(k) { obj[k] = v }
             let data = try JSONSerialization.data(withJSONObject: obj)
             let c: CueConfig
             do { c = try JSONDecoder().decode(CueConfig.self, from: data) } catch { throw fail("That config doesn't fit the format: \(error)") }
@@ -169,34 +142,15 @@ enum ControlTools {
             done(ok("Showing \(w)"))
 
         case "set_next":
-            let m = try me(a), i = try source(a["source"])
-            atem.setPreview(i, me: m); done(ok("\(store.label(i, s)) is on Next, M/E \(m + 1)"))
-        case "set_live", "switcher_set_program":
-            let m = try me(a), i = try source(a["source"])
-            atem.setProgram(i, me: m); done(ok("\(store.label(i, s)) is on Live, M/E \(m + 1)"))
-        case "switcher_set_preview":
-            let m = try me(a), i = try source(a["source"])
-            atem.setPreview(i, me: m); done(ok("\(store.label(i, s)) is on preview, M/E \(m + 1)"))
-        case "cut": let m = try me(a); atem.cut(me: m); done(ok("Cut on M/E \(m + 1)"))
-        case "fade": let m = try me(a); atem.auto(me: m); done(ok("Fading on M/E \(m + 1)"))
-        case "fade_to_black": let m = try me(a); atem.fadeToBlack(me: m); done(ok("Fade to black on M/E \(m + 1)"))
-        case "set_key_button":
-            let label = (a["button"] as? String ?? "").lowercased()
-            guard let k = store.config.keys.first(where: { $0.label.lowercased() == label }) else {
-                throw fail("No key button called that. Buttons: \(store.config.keys.map(\.label).joined(separator: ", ")).")
-            }
-            let want = a["on"] as? Bool ?? !k.isOn(s)
-            if want != k.isOn(s) { k.toggle(atem) }
-            done(ok("\(k.label) \(want ? "on" : "off") air"))
-        case "set_recording":
-            guard s.hasRecording else { throw fail("This switcher doesn't record.") }
-            // Never guess: a call without a clear true or false must not stop the recording.
-            guard let on = a["on"] as? Bool else { throw fail("Give on as true (record) or false (stop). Nothing was changed.") }
-            atem.setRecording(on); done(ok("Recording \(on ? "started" : "stopped")"))
-        case "set_streaming":
-            guard s.hasStreaming else { throw fail("This switcher doesn't stream.") }
-            guard let on = a["on"] as? Bool else { throw fail("Give on as true (stream) or false (stop). Nothing was changed.") }
-            atem.setStreaming(on); done(ok("Streaming \(on ? "started" : "stopped")"))
+            let i = try source(a["source"])
+            surface.setPreview(i); done(ok("\(store.label(i)) is on Next"))
+        case "set_live":
+            let i = try source(a["source"])
+            surface.setProgram(i); done(ok("\(store.label(i)) is on Live"))
+        case "take":
+            guard surface.preview != nil else { throw fail("Nothing is on Next, so there is nothing to take. Put a source on Next first.") }
+            surface.take()
+            done(ok("\(store.label(surface.program)) is on Live, \(store.label(surface.preview)) is on Next"))
 
         case "camera_move":
             let c = try cam(a, changing: true)
@@ -227,36 +181,10 @@ enum ControlTools {
             default: throw fail("mode is once, auto or manual.")
             }
             done(ok("Focus \(a["mode"] as? String ?? "") on \(c.name)"))
-        case "get_routing":
-            done(routing())
-        case "route_screen":
-            let auxes: [Int], what: String, hidden: Bool
-            if let n = intValue(a["screen"]) {
-                guard s.aux[n - 1] != nil else { throw fail("The switcher has no aux \(n). It has \(s.auxCount).") }
-                auxes = [n]; what = store.screen(aux: n)?.name ?? "Aux \(n)"; hidden = !(store.screen(aux: n)?.forVolunteers ?? true)
-            } else {
-                let q = (a["screen"] as? String ?? "").lowercased().trimmingCharacters(in: .whitespaces)
-                guard !q.isEmpty, let sc = try store.config.screens.first(where: { $0.name.lowercased() == q })
-                        ?? onlyOne(store.config.screens.filter { $0.name.lowercased().contains(q) }, q, "screen", \.name) else {
-                    throw fail("No screen called \(a["screen"] ?? ""). Screens: \(store.config.screens.map(\.name).joined(separator: ", ")), or use an aux number.")
-                }
-                auxes = sc.aux; what = sc.name; hidden = !sc.forVolunteers
-            }
-            if hidden, a["allow_hidden"] as? Bool != true { throw fail("\(what) is hidden from volunteers (it may feed an encoder or the stream). Send allow_hidden: true to change it.") }
-            let src = try routeSource(a["source"])
-            for x in auxes { atem.setAux(x - 1, src) }
-            done(ok("\(what) now shows \(store.routeLabel(src, s))"))
-        case "run_route_button":
-            let q = (a["button"] as? String ?? "").lowercased()
-            guard !q.isEmpty, let r = try store.config.routes.first(where: { $0.label.lowercased() == q })
-                    ?? onlyOne(store.config.routes.filter { $0.label.lowercased().contains(q) }, q, "routing button", \.label) else {
-                throw fail("No routing button called \(a["button"] ?? ""). Buttons: \(store.config.routes.map(\.label).joined(separator: ", ")).")
-            }
-            r.run(atem); done(ok("Ran \(r.label): \(RoutingText.detail(r, store, s).replacingOccurrences(of: "\n", with: "; "))"))
         case "find_devices":
             DeviceFinder.find { list, nets in
                 done(["networks": nets, "devices": list.map { ["kind": $0.kind, "name": $0.name, "host": $0.host] },
-                      "note": list.isEmpty ? "Nothing answered. Check this Mac is on the same network as the switcher and cameras, and that Churchfront Video is allowed Local Network access (System Settings > Privacy & Security > Local Network)." : "Ask the person to confirm which device is which before saving."])
+                      "note": list.isEmpty ? "Nothing answered. Check this Mac is on the same network as the cameras, and that Churchfront Video is allowed Local Network access (System Settings > Privacy & Security > Local Network)." : "Ask the person to confirm which device is which before saving."])
             }
         case "list_ndi_sources":
             let ndi = NDIMonitor.shared
@@ -383,14 +311,16 @@ enum ControlTools {
                 done(out)
             }
         case "match_exposure":
-            let src = try cam(["camera": a["from"] as Any], changing: false)
+            // Not `a["from"] as Any`: that boxes the Optional, so a camera name never resolves.
+            guard let from = a["from"] else { throw fail("Give from: the camera to copy from (name, IP or source number).") }
+            let src = try cam(["camera": from], changing: false)
             guard let x = ptz.exposure[src.id]?.value else { throw fail("\(src.name) hasn't reported its exposure yet. Try again in a moment.") }
             let want = Set((a["settings"] as? [String]) ?? ["gain", "shutter", "iris", "white_balance"])
             let targets: [PTZCamera] = try (a["to"] as? [Any]).map { list in try list.map { try cam(["camera": $0], changing: false) } }
                 ?? ptz.cameras.filter { $0.id != src.id && !$0.host.isEmpty }
             var changed: [String: Any] = [:], skipped: [String] = []
             for t in targets where t.id != src.id {
-                if let i = t.atemInput, (atem.state.tally[i] ?? 0) & 1 != 0, a["allow_live"] as? Bool != true { skipped.append("\(t.name) (on Live)"); continue }
+                if booth.isLive(t), a["allow_live"] as? Bool != true { skipped.append("\(t.name) (on Live)"); continue }
                 let tx = ptz.exposure[t.id] ?? CameraExposure()
                 var e = PTZExposure()
                 // Gain only carries between cameras that count it the same way (dB or levels).
@@ -440,52 +370,6 @@ enum ControlTools {
                 done(why == nil ? ok("Deleted \(label) from \(c.name)") : ["error": why!])
             }
 
-        case "set_transition_style":
-            let styles = ["mix": 0, "dip": 1, "wipe": 2, "dve": 3]
-            guard let st = styles[a["style"] as? String ?? ""] else { throw fail("style is mix, dip, wipe or dve.") }
-            let m = try me(a); atem.setStyle(st, me: m); done(ok("Style \(a["style"]!) on M/E \(m + 1)"))
-        case "set_mix_rate":
-            let m = try me(a), f = Int(dbl(a["frames"]))
-            guard (1...250).contains(f) else { throw fail("frames is 1 to 250.") }
-            atem.setMixRate(f, me: m); done(ok("Mix rate \(f) frames on M/E \(m + 1)"))
-        case "set_tbar":
-            let m = try me(a), p = dbl(a["position"])
-            atem.setPosition(min(1, max(0, p)), me: m); done(ok("T-bar at \(Int(p * 100))% on M/E \(m + 1)"))
-        case "set_next_transition":
-            let m = try me(a)
-            var mask = (a["background"] as? Bool ?? true) ? 1 : 0
-            for k in (a["keys"] as? [Any] ?? []) { let n = Int(dbl(k)); if n >= 1 { mask |= 2 << (n - 1) } }
-            guard mask != 0 else { throw fail("Include the background or at least one key.") }
-            atem.setNextSelection(mask, me: m); done(ok("Next transition set on M/E \(m + 1)"))
-        case "set_upstream_key":
-            let m = try me(a), k = Int(dbl(a["keyer"]))
-            guard k >= 1, k <= max(1, s.keyerCount) else { throw fail("keyer is 1 to \(s.keyerCount).") }
-            let on = a["on"] as? Bool ?? false
-            atem.setKeyOnAir(k - 1, on, me: m); done(ok("M/E \(m + 1) key \(k) \(on ? "on" : "off") air"))
-        case "dsk":
-            let d = Int(dbl(a["dsk"]))
-            guard d >= 1, d <= max(1, s.dskCount) else { throw fail("dsk is 1 to \(s.dskCount).") }
-            switch a["action"] as? String {
-            case "on": atem.setDSKOnAir(d - 1, true)
-            case "off": atem.setDSKOnAir(d - 1, false)
-            case "auto": atem.dskAuto(d - 1)
-            case "tie_on": atem.setDSKTie(d - 1, true)
-            case "tie_off": atem.setDSKTie(d - 1, false)
-            default: throw fail("action is on, off, auto, tie_on or tie_off.")
-            }
-            done(ok("DSK \(d): \(a["action"] as? String ?? "")"))
-        case "set_aux":
-            let x = Int(dbl(a["aux"])), i = try source(a["source"], aux: true)
-            guard x >= 1, x <= max(1, s.auxCount) else { throw fail("aux is 1 to \(s.auxCount).") }
-            atem.setAux(x - 1, i); done(ok("Aux \(x): \(s.inputs[i]?.long ?? "\(i)")"))
-        case "run_macro":
-            let i: Int
-            if let n = intValue(a["macro"]) { i = n - 1 }
-            else if let name = a["macro"] as? String, let hit = s.macros.first(where: { $0.value.lowercased() == name.lowercased() }) { i = hit.key }
-            else { throw fail("No macro by that number or name. Macros: \(s.macros.sorted { $0.key < $1.key }.map { "\($0.key + 1) \($0.value)" }.joined(separator: ", "))") }
-            guard s.macros[i] != nil else { throw fail("There's no macro \(i + 1).") }
-            atem.runMacro(i); done(ok("Running macro \(i + 1) \(s.macros[i] ?? "")"))
-        case "stop_macro": atem.stopMacro(); done(ok("Stopped the macro"))
         default: throw fail("No tool called \(name).")
         }
     }
@@ -501,26 +385,21 @@ enum ControlTools {
     private static func dbl(_ v: Any?) -> Double { (v as? Double) ?? (v as? Int).map(Double.init) ?? Double(v as? String ?? "") ?? 0 }
     private static func clampMs(_ v: Any?) -> Int { max(50, min(5000, intValue(v) ?? 500)) }
 
-    private static func me(_ a: [String: Any]) throws -> Int {
-        guard let m = intValue(a["me"]) else { return booth.me }
-        guard m >= 1, m <= atem.state.meCount else { throw fail("me is 1 to \(atem.state.meCount).") }
-        return m - 1
-    }
-
-    private static func source(_ v: Any?, aux: Bool = false) throws -> Int {
-        let s = atem.state
-        let pool = aux ? s.auxSources : s.busSources
+    /// A source from the operator's row, by number, label or camera name.
+    private static func source(_ v: Any?) throws -> Int {
+        let row = store.volunteerSources()
         if let n = intValue(v) {
-            guard s.inputs[n] != nil else { throw fail("The switcher has no input \(n).") }
+            guard row.contains(where: { $0.input == n }) || store.config.cameras.contains(where: { $0.input == n }) else {
+                throw fail("There's no source \(n) in the row. Sources: \(row.map { "\($0.input) \(store.label($0.input))" }.joined(separator: ", ")).")
+            }
             return n
         }
         let q = (v as? String ?? "").lowercased().trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { throw fail("Name a source.") }
-        if let hit = store.config.sources.first(where: { $0.label?.lowercased() == q }) { return hit.input }
-        if let c = store.config.cameras.first(where: { $0.name.lowercased() == q }), let i = c.atemInput { return i }
-        if let i = pool.first(where: { $0.long.lowercased() == q || $0.short.lowercased() == q }) { return i.id }
-        if let i = try onlyOne(pool.filter { $0.long.lowercased().contains(q) }, q, "source", \.long) { return i.id }
-        throw fail("No source called \(v ?? ""). Use get_status to see the sources.")
+        if let hit = row.first(where: { store.label($0.input).lowercased() == q }) { return hit.input }
+        if let c = store.config.cameras.first(where: { $0.name.lowercased() == q }), let i = c.input { return i }
+        if let hit = try onlyOne(row.filter { store.label($0.input).lowercased().contains(q) }, q, "source", { store.label($0.input) }) { return hit.input }
+        throw fail("No source called \(v ?? ""). Use get_status to see the row.")
     }
 
     /// A part of a name is accepted only when it fits exactly one thing. When it fits several,
@@ -536,17 +415,16 @@ enum ControlTools {
         if let v = a["camera"] {
             let q = "\(v)".lowercased().trimmingCharacters(in: .whitespaces)
             if let hit = ptz.cameras.first(where: { $0.name.lowercased() == q || $0.host == q }) { c = hit }
-            else if let i = intValue(v), let hit = ptz.cameras.first(where: { $0.atemInput == i }) { c = hit }
-            else if let i = try? source(v), let hit = ptz.cameras.first(where: { $0.atemInput == i }) { c = hit }
+            else if let i = intValue(v), let hit = ptz.cameras.first(where: { $0.input == i }) { c = hit }
+            else if let i = try? source(v), let hit = ptz.cameras.first(where: { $0.input == i }) { c = hit }
             else { throw fail("No camera called \(v). Cameras: \(ptz.cameras.map(\.name).joined(separator: ", ")).") }
         } else {
-            let next = atem.state.preview[booth.me]
-            guard let hit = ptz.cameras.first(where: { $0.atemInput == next && !$0.host.isEmpty }) else {
+            guard let hit = booth.cameraOnNext, !hit.host.isEmpty else {
                 throw fail("No camera is on Next. Name one with camera.")
             }
             c = hit
         }
-        if changing, let i = c.atemInput, (atem.state.tally[i] ?? 0) & 1 != 0, a["allow_live"] as? Bool != true {
+        if changing, booth.isLive(c), a["allow_live"] as? Bool != true {
             throw fail("\(c.name) is on Live. Send allow_live: true to change it anyway.")
         }
         return c
@@ -600,21 +478,6 @@ enum ControlTools {
         return d
     }
 
-    /// A routing source from a number, a mix name, "M/E 2" (with "preview" for its preview), or any source name.
-    private static func routeSource(_ v: Any?) throws -> Int {
-        if let n = intValue(v) {
-            guard atem.state.inputs[n] != nil else { throw fail("The switcher has no source \(n).") }
-            return n
-        }
-        let q = (v as? String ?? "").lowercased().trimmingCharacters(in: .whitespaces)
-        let preview = q.contains("preview")
-        let base = q.replacingOccurrences(of: "preview", with: "").trimmingCharacters(in: .whitespaces)
-        for (i, n) in store.config.mixNames.enumerated() where !n.isEmpty && n.lowercased() == base { return 10000 + (i + 1) * 10 + (preview ? 1 : 0) }
-        let digits = base.filter(\.isNumber)
-        if (base.hasPrefix("m/e") || base.hasPrefix("me")), let m = Int(digits), m >= 1 { return 10000 + m * 10 + (preview ? 1 : 0) }
-        return try source(v, aux: true)
-    }
-
     @MainActor static func scanReport() -> [String: Any] {
         let scan = StageScan.shared
         return [
@@ -642,46 +505,8 @@ enum ControlTools {
             "zoom_threshold": t.zoomThreshold ?? 0.3, "zoom_wait": t.zoomWait ?? 1.5] as [String: Any]]
     }
 
-    static func routing() -> [String: Any] {
-        let s = atem.state
-        let mixes = s.program.keys.sorted().map { me -> [String: Any] in
-            ["me": me + 1, "for": store.config.mixNames.indices.contains(me) ? store.config.mixNames[me] : "",
-             "live": store.label(s.program[me], s), "next": store.label(s.preview[me], s), "volunteer_mix": me == booth.me]
-        }
-        let outs = s.aux.keys.sorted().map { i -> [String: Any] in
-            let sc = store.screen(aux: i + 1)
-            return ["aux": i + 1, "screen": sc?.name ?? "", "note": sc?.note ?? "", "for_volunteers": sc?.forVolunteers ?? false,
-                    "showing": ["source": s.aux[i] ?? -1, "name": store.routeLabel(s.aux[i], s)] as [String: Any]]
-        }
-        let buttons = store.config.routes.map { r -> [String: Any] in
-            ["label": r.label, "on": r.isActive(s), "sets": RoutingText.detail(r, store, s).components(separatedBy: "\n")]
-        }
-        return ["mixes": mixes, "outputs": outs, "buttons": buttons]
-    }
-
     static func status() -> [String: Any] {
-        let s = atem.state
-        func src(_ i: Int?) -> Any { i.map { ["input": $0, "name": store.label($0, s)] as [String: Any] } ?? NSNull() }
-        let link: String = {
-            switch atem.link {
-            case .online: return "online"
-            case .connecting: return "connecting"
-            case .offline(let why): return "offline: \(why)"
-            case .idle: return "not set up"
-            }
-        }()
-        var mes: [[String: Any]] = []
-        for m in 0..<s.meCount {
-            let keys = (s.keyFill[m] ?? [:]).keys.sorted().map { k -> [String: Any] in
-                ["keyer": k + 1, "on_air": s.keyOnAir[m]?[k] ?? false, "fill": src(s.keyFill[m]?[k]), "key": src(s.keyCut[m]?[k])]
-            }
-            mes.append(["me": m + 1, "live": src(s.program[m]), "next": src(s.preview[m]), "in_transition": s.inTransition[m] ?? false,
-                        "faded_to_black": s.ftbBlack[m] ?? false, "style": ["mix", "dip", "wipe", "dve", "sting"][min(4, max(0, s.style[m] ?? 0))],
-                        "mix_rate_frames": s.mixRate[m] ?? 0, "keys": keys])
-        }
-        let dsks = s.dskFill.keys.sorted().map { d -> [String: Any] in
-            ["dsk": d + 1, "on_air": s.dskOnAir[d] ?? false, "tie": s.dskTie[d] ?? false, "fill": src(s.dskFill[d]), "key": src(s.dskCut[d])]
-        }
+        func src(_ i: Int?) -> Any { i.map { ["input": $0, "name": store.label($0)] as [String: Any] } ?? NSNull() }
         let cams = ptz.cameras.map { c -> [String: Any] in
             let x = ptz.exposure[c.id]
             let presets = ptz.presetNames(c).sorted { $0.key < $1.key }.map { n, name -> [String: Any] in
@@ -692,10 +517,9 @@ enum ControlTools {
                                      : ["name": sh.name, "kind": "exposure"].merging(expo(sh.exposure ?? PTZExposure())) { a, _ in a }
             }
             var d: [String: Any] = [
-                "name": c.name, "host": c.host, "protocol": c.proto.rawValue, "atem_input": c.atemInput.map { $0 as Any } ?? NSNull(),
+                "name": c.name, "host": c.host, "protocol": c.proto.rawValue, "source": c.input.map { $0 as Any } ?? NSNull(),
                 "answering": ptz.online.contains(c.id), "has_control": ptz.hasControl(c), "model": ptz.models[c.id] ?? "",
-                "on_live": c.atemInput.map { (s.tally[$0] ?? 0) & 1 != 0 } ?? false,
-                "on_next": c.atemInput.map { (s.tally[$0] ?? 0) & 2 != 0 } ?? false,
+                "on_live": booth.isLive(c), "on_next": surface.isNext(c.input),
                 "shots": shots, "camera_presets": presets,
                 "tracking": AutoTracker.shared.sessions[c.id].map { t -> Any in
                     ["state": t.phase.rawValue, "framing": t.size.rawValue, "picture_is": t.seen?.rawValue ?? "unknown", "person": t.person ?? ""]
@@ -712,30 +536,18 @@ enum ControlTools {
             return d
         }
         return [
-            "switcher": [
-                "connection": link, "host": atem.host, "model": s.product, "protocol": s.version,
-                "volunteer_me": booth.me + 1, "mes": mes, "dsks": dsks,
-                "aux": s.aux.keys.sorted().map { ["aux": $0 + 1, "source": src(s.aux[$0])] },
-                "macros": s.macros.keys.sorted().map { ["macro": $0 + 1, "name": s.macros[$0] ?? ""] },
-                "macro_running": s.macroRunning.map { $0 + 1 as Any } ?? NSNull(),
-                "recording": s.hasRecording ? s.recording as Any : NSNull(),
-                "streaming": s.hasStreaming ? s.streaming as Any : NSNull(),
-                "sources": s.busSources.map { ["input": $0.id, "short": $0.short, "long": $0.long] },
+            "surface": [
+                "live": src(surface.program), "next": src(surface.preview),
+                "sources": store.volunteerSources().map { s -> [String: Any] in
+                    ["input": s.input, "label": store.label(s.input), "picture": s.ndi ?? (store.camera(on: s.input) == nil ? "" : "camera")]
+                },
             ] as [String: Any],
-            "volunteer": [
-                "sources": store.volunteerSources(s).map { ["input": $0.input, "label": store.label($0.input, s)] },
-                "key_buttons": store.config.keys.map { ["label": $0.label, "target": $0.target, "on_air": $0.isOn(s)] },
-            ] as [String: Any],
-            "ndi_previews": (store.config.sources.compactMap { src -> [String: Any]? in
-                guard let n = src.ndi else { return nil }
-                return ["for": store.label(src.input, s), "source": n, "receiving": NDIFeedHub.shared.isLive(n).map { $0 as Any } ?? "not shown now",
-                        "alpha": NDIFeedHub.shared.feed(n).hasAlpha, "picture": NDIFeedHub.shared.shape(n) as Any? ?? NSNull()]
-            } + store.config.keys.compactMap { k -> [String: Any]? in
-                guard let n = k.ndi else { return nil }
-                return ["for": k.label, "source": n, "receiving": NDIFeedHub.shared.isLive(n).map { $0 as Any } ?? "not shown now",
-                        "alpha": NDIFeedHub.shared.feed(n).hasAlpha, "on_live": k.isOn(s), "on_next": k.onNext(s)]
-            }),
             "cameras": cams,
+            "ndi_previews": store.volunteerSources().compactMap { s -> [String: Any]? in
+                guard let n = s.ndi, !n.isEmpty else { return nil }
+                return ["for": store.label(s.input), "source": n, "receiving": NDIFeedHub.shared.isLive(n).map { $0 as Any } ?? "not shown now",
+                        "alpha": NDIFeedHub.shared.feed(n).hasAlpha, "picture": NDIFeedHub.shared.shape(n) as Any? ?? NSNull()]
+            },
             "stage_scan_names": StageCast.shared.names,
             "config_file": store.url.path,
         ]
@@ -743,6 +555,6 @@ enum ControlTools {
 }
 
 extension Notification.Name {
-    /// Asks the app to show a view or an Engineer page: object is "operator" (or "main"), "scan", "routing", "switcher", "setup" or "status".
+    /// Asks the app to show a view or an Engineer page: object is "operator" (or "main"), "scan", "setup" or "status".
     static let cueVideoShowWindow = Notification.Name("CueVideoShowWindow")
 }

@@ -1,6 +1,6 @@
 import XCTest
 import Network
-import CueATEM
+import CueCameras
 
 /// A camera must never be left moving: these run the real camera code against pretend
 /// cameras on this Mac (no hardware) and check that the stop goes out.

@@ -1,7 +1,7 @@
 import Foundation
 import Combine
 import Vision
-import CueATEM
+import CueCameras
 
 /// The three follow shots a broadcast camera operator works with, and how each is framed.
 ///
@@ -209,7 +209,7 @@ final class AutoTracker: ObservableObject {
     func start(_ camera: PTZCamera, at point: CGPoint? = nil, size: ShotSize? = nil, person: String? = nil, done: ((String?) -> Void)? = nil) {
         stop(camera.id)
         guard let picture = CameraPicture.of(camera) else {
-            done?("Auto tracking needs the camera's picture: a Canon camera, or an NDI picture set for its switcher input in Setup.")
+            done?("Auto tracking needs the camera's picture: a Canon camera, or an NDI picture set for its source in Setup.")
             return
         }
         var s = Session(camera: camera.id)

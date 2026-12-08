@@ -179,7 +179,7 @@ struct MenuField<Content: View>: View {
     }
 }
 
-/// A row of choices, one lit: sub-pages, shot sizes, M/Es.
+/// A row of choices, one lit: sub-pages, shot sizes.
 struct Segments<V: Hashable>: View {
     let items: [(String, V)]
     @Binding var selection: V

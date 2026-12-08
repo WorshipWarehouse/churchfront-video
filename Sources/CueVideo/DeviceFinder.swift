@@ -1,14 +1,13 @@
 import Foundation
 import Darwin
 
-/// Finds the switcher and cameras on this Mac's network, so a church's assistant (or a
-/// person in Setup) never has to look up an IP address. Three passes, run together:
+/// Finds the cameras on this Mac's network, so a church's assistant (or a person in Setup)
+/// never has to look up an IP address. Two passes, run together:
 ///
-/// - ATEM switchers: the ATEM hello packet (UDP 9910) to every address on each local /24.
-///   Every ATEM answers it, whatever its firmware, with no Bonjour needed.
-/// - Canon PTZ cameras: Canon's HTTP control page (/-wvhttp-01-/info.cgi) on the same addresses.
+/// - Canon PTZ cameras: Canon's HTTP control page (/-wvhttp-01-/info.cgi) on every address on
+///   each local /24.
 /// - Everything that announces itself: Bonjour for NDI sources (PTZOptics, BirdDog and most
-///   NDI cameras), Blackmagic devices and web pages, with each one's address.
+///   NDI cameras) and web pages, with each one's address.
 ///
 /// Nothing is changed: the result is a list for update_config.
 enum DeviceFinder {
@@ -20,9 +19,6 @@ enum DeviceFinder {
         let lock = NSLock()
         let add: (Found) -> Void = { f in lock.lock(); found.insert(f); lock.unlock() }
         let group = DispatchGroup()
-
-        group.enter()
-        DispatchQueue.global().async { probeATEM(nets, wait: seconds).forEach(add); group.leave() }
 
         let session = URLSession(configuration: { let c = URLSessionConfiguration.ephemeral; c.timeoutIntervalForRequest = seconds - 0.5; return c }())
         for host in nets.flatMap(hosts(in:)) {
@@ -38,13 +34,13 @@ enum DeviceFinder {
 
         group.enter()
         DispatchQueue.main.async {
-            let b = Bonjour(types: ["_ndi._tcp.", "_blackmagic._tcp.", "_http._tcp."])
+            let b = Bonjour(types: ["_ndi._tcp.", "_http._tcp."])
             b.start()
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { b.stop(); b.results.forEach(add); group.leave() }
         }
 
         group.notify(queue: .main) {
-            let order = ["ATEM", "Canon", "NDI", "Blackmagic", "Web"]
+            let order = ["Canon", "NDI", "Web"]
             let list = found.sorted { a, b in
                 let ia = order.firstIndex { a.kind.hasPrefix($0) } ?? 9, ib = order.firstIndex { b.kind.hasPrefix($0) } ?? 9
                 return ia != ib ? ia < ib : a.host.compare(b.host, options: .numeric) == .orderedAscending
@@ -88,38 +84,6 @@ enum DeviceFinder {
         return nil
     }
 
-    /// Sends the ATEM hello to every address and collects whoever answers within `wait` seconds.
-    private static func probeATEM(_ nets: [String], wait: Double) -> [Found] {
-        let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-        guard fd >= 0 else { return [] }
-        defer { close(fd) }
-        let hello: [UInt8] = [0x10, 0x14, 0x53, 0xAB, 0, 0, 0, 0, 0, 0x3A, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0]
-        for host in nets.flatMap(hosts(in:)) {
-            var addr = sockaddr_in()
-            addr.sin_family = sa_family_t(AF_INET)
-            addr.sin_port = in_port_t(9910).bigEndian
-            inet_pton(AF_INET, host, &addr.sin_addr)
-            _ = withUnsafePointer(to: &addr) { p in
-                p.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(fd, hello, hello.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-            }
-        }
-        var tv = timeval(tv_sec: 0, tv_usec: 250_000)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        var out = Set<Found>()
-        let end = Date().addingTimeInterval(wait)
-        var buf = [UInt8](repeating: 0, count: 2048)
-        while Date() < end {
-            var from = sockaddr_in(); var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-            let n = withUnsafeMutablePointer(to: &from) { p in
-                p.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buf, buf.count, 0, $0, &len) }
-            }
-            guard n >= 12, (buf[0] & 0xF8) != 0 else { continue }
-            var ip = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-            inet_ntop(AF_INET, &from.sin_addr, &ip, socklen_t(INET_ADDRSTRLEN))
-            out.insert(Found(kind: "ATEM switcher (atemHost)", name: "ATEM switcher", host: String(cString: ip)))
-        }
-        return Array(out)
-    }
 }
 
 /// Bonjour browsing with each service resolved to its IPv4 address.
@@ -150,7 +114,6 @@ private final class Bonjour: NSObject, NetServiceBrowserDelegate, NetServiceDele
         let kind: String
         switch sender.type {
         case "_ndi._tcp.": kind = "NDI source (use the name for ndi fields; a PTZ camera here usually takes proto sonyUDP or rawTCP)"
-        case "_blackmagic._tcp.": kind = "Blackmagic device"
         default: kind = "Web page (a camera, converter or other device with a control page)"
         }
         results.append(.init(kind: kind, name: sender.name, host: ip))

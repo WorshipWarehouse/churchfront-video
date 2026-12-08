@@ -1,6 +1,6 @@
 import SwiftUI
 import ImageIO
-import CueATEM
+import CueCameras
 
 /// Live picture from a Canon PTZ camera: the same motion-JPEG preview its web page shows
 /// (/-wvhttp-01-/video.cgi, 1280x720 at about 15 fps on the CR-N series). Needs no login,

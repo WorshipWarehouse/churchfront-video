@@ -4,7 +4,7 @@
 
 ## How it was checked
 
-<!-- swift build, swift test; tried against Tools/fake_atem.py or real gear (which); what was NOT verified. -->
+<!-- swift build, swift test; tried against Tools/fake_cameras.py or real gear (which); what was NOT verified. -->
 
 ## Security
 
@@ -12,7 +12,7 @@
 
 - [ ] Nothing new listens on the network, or it binds to 127.0.0.1 only and requires the control key
 - [ ] No passwords, keys or tokens in code, logs, config files or commits (logins go in the Keychain)
-- [ ] Anything read from the network (ATEM, cameras, NDI, HTTP) is checked for size and shape before it's used, and can't crash the app
+- [ ] Anything read from the network (cameras, NDI, HTTP) is checked for size and shape before it's used, and can't crash the app
 - [ ] AI (MCP) tools can't do anything a person couldn't do from the app's own screens, and can't read secrets
 - [ ] No new outside packages, or each one is named here with why it's needed
 - [ ] A person read the whole diff (AI-written code included) before merging

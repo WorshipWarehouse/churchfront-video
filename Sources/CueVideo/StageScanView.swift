@@ -1,5 +1,5 @@
 import SwiftUI
-import CueATEM
+import CueCameras
 
 /// Engineer → Stage scan (⇧⌘S): find everyone on stage, label them, and save a shot for
 /// each person on each camera. Laid out as its three steps. See StageScan.
@@ -7,7 +7,6 @@ struct StageScanWindow: View {
     @ObservedObject private var scan = StageScan.shared
     @ObservedObject private var cast = StageCast.shared
     @EnvironmentObject var ptz: PTZController
-    @EnvironmentObject var atem: ATEMClient
     @State private var saved: [String] = []
 
     private var cameras: [PTZCamera] { ptz.cameras.filter { !$0.host.isEmpty } }

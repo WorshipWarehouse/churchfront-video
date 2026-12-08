@@ -27,7 +27,7 @@ enum T {
     static let warningSoft = SignalColor.warningSoft
     static let danger = SignalColor.danger
     static let dangerSoft = SignalColor.dangerSoft
-    /// Tally: program red, preview green, as on every switcher panel.
+    /// Tally: Live red, Next green, as on every switcher panel.
     static let program = SignalColor.tallyProgram
     static let preview = SignalColor.tallyPreview
 
@@ -124,7 +124,7 @@ struct Badge: View {
     }
 }
 
-/// A backlit panel button, like the keys on an ATEM control surface.
+/// A backlit panel button, like the keys on a control surface.
 struct PanelButton: View {
     let title: String
     var subtitle: String? = nil

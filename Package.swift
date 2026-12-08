@@ -8,7 +8,10 @@ let package = Package(
         .executable(name: "CueVideo", targets: ["CueVideo"]),
         // The MCP server Claude uses to control CueVideo (ships inside CueVideo.app).
         .executable(name: "cuevideo-mcp", targets: ["CueVideoMCP"]),
-        // The ATEM and PTZ engine, shared with CueScreens and CueStack.
+        // The PTZ camera engine, shared with CueScreens and CueStack.
+        .library(name: "CueCameras", targets: ["CueCameras"]),
+        // The engine's name while this package also drove an ATEM switcher. Churchfront Screens
+        // and CueStack build against this product, so it stays as an alias for CueCameras.
         .library(name: "CueATEM", targets: ["CueATEM"]),
     ],
     dependencies: [
@@ -16,17 +19,19 @@ let package = Package(
         .package(url: "https://github.com/Churchfront/churchfront-kit.git", from: "0.2.1"),
     ],
     targets: [
-        .target(name: "CueATEM", path: "Sources/CueATEM"),
+        .target(name: "CueCameras", path: "Sources/CueCameras"),
+        // Compatibility alias: re-exports CueCameras so `import CueATEM` keeps working.
+        .target(name: "CueATEM", dependencies: ["CueCameras"], path: "Sources/CueATEM"),
         // NDI in by loading the runtime at run time (no SDK needed to build).
         .target(name: "NDIBridge", path: "Sources/NDIBridge"),
         .executableTarget(name: "CueVideoMCP", path: "Sources/CueVideoMCP"),
         .executableTarget(
             name: "CueVideo",
-            dependencies: ["CueATEM", "NDIBridge", .product(name: "CueDesign", package: "churchfront-kit")],
+            dependencies: ["CueCameras", "NDIBridge", .product(name: "CueDesign", package: "churchfront-kit")],
             path: "Sources/CueVideo"
         ),
         // Runs the camera code against pretend cameras on this Mac: swift test
-        .testTarget(name: "CueATEMTests", dependencies: ["CueATEM"], path: "Tests/CueATEMTests"),
-        .testTarget(name: "CueVideoTests", dependencies: ["CueVideo", "CueATEM"], path: "Tests/CueVideoTests"),
+        .testTarget(name: "CueCamerasTests", dependencies: ["CueCameras"], path: "Tests/CueCamerasTests"),
+        .testTarget(name: "CueVideoTests", dependencies: ["CueVideo", "CueCameras"], path: "Tests/CueVideoTests"),
     ]
 )

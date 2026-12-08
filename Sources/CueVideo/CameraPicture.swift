@@ -1,9 +1,9 @@
 import SwiftUI
 import Combine
-import CueATEM
+import CueCameras
 
 /// Where a camera's live picture comes from: a Canon's own HTTP preview, or, for any other
-/// camera, the NDI picture set for its switcher input (the camera's own NDI stream, say).
+/// camera, the NDI picture set for its source (the camera's own NDI stream, say).
 /// Auto tracking, snapshots and the camera's tile all read whichever one this gives.
 enum CameraPicture {
     case canon(PTZCamera)
@@ -11,7 +11,7 @@ enum CameraPicture {
 
     static func of(_ c: PTZCamera, _ store: ConfigStore = Booth.shared.store) -> CameraPicture? {
         if c.proto == .canonXC { return c.host.isEmpty ? nil : .canon(c) }
-        return store.ndi(c.atemInput).map { .ndi($0) }
+        return store.ndi(c.input).map { .ndi($0) }
     }
 
     /// Every new frame, on the main thread.
@@ -47,10 +47,10 @@ enum CameraPicture {
 }
 
 extension PTZController {
-    /// The camera on this switcher input that CueVideo has a live picture for.
+    /// The camera on this source slot that CueVideo has a live picture for.
     func pictured(on input: Int?, _ store: ConfigStore) -> PTZCamera? {
         guard let input else { return nil }
-        return cameras.first { $0.atemInput == input && CameraPicture.of($0, store) != nil }
+        return cameras.first { $0.input == input && CameraPicture.of($0, store) != nil }
     }
 }
 

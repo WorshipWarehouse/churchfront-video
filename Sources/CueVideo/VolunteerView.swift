@@ -1,22 +1,22 @@
 import SwiftUI
-import CueATEM
+import CueCameras
 
 /// The volunteer's screen, built around three steps: pick what's next, frame it, take it live.
 /// Top half: the Next and Live monitors and the source row. Bottom half: saved shots, camera
-/// control (center, under the tiles) and the take buttons. Everything else lives in Setup and the Full Switcher window.
+/// control (center, under the tiles) and the take button. Everything else lives in Setup.
 struct VolunteerView: View {
     @AppStorage("showExposure") private var showExposure = false
     @EnvironmentObject var store: ConfigStore
     @EnvironmentObject var booth: Booth
-    @EnvironmentObject var atem: ATEMClient
+    @EnvironmentObject var surface: Surface
     @EnvironmentObject var ptz: PTZController
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: T.s3) {
                 HStack(spacing: T.s3) {
-                    BusMonitor(title: "Next", input: atem.state.preview[booth.me], color: T.preview)
-                    BusMonitor(title: "Live", input: atem.state.program[booth.me], color: T.program)
+                    BusMonitor(title: "Next", input: surface.preview, color: T.preview)
+                    BusMonitor(title: "Live", input: surface.program, color: T.program)
                 }
                 .frame(maxHeight: .infinity)
                 SourceRow()
@@ -51,8 +51,8 @@ struct VolunteerView: View {
         }
         // The camera controls always drive whatever camera is on Next, so the Live
         // camera can't be moved by accident.
-        .onAppear { ptz.follow(atemInput: atem.state.preview[booth.me]) }
-        .onChange(of: atem.state.preview[booth.me]) { _, v in ptz.follow(atemInput: v) }
+        .onAppear { ptz.follow(input: surface.preview) }
+        .onChange(of: surface.preview) { _, v in ptz.follow(input: v) }
     }
 }
 
@@ -76,30 +76,13 @@ struct BusMonitor: View {
     let title: String
     let input: Int?
     let color: Color
-    @EnvironmentObject var atem: ATEMClient
     @EnvironmentObject var ptz: PTZController
     @EnvironmentObject var store: ConfigStore
     @ObservedObject var tracker = AutoTracker.shared
 
-    /// Held over Live for a moment after a fade ends, if the switcher reports the fade
-    /// finished before it reports the new Live source, so the old shot can't flash back.
-    @State private var tail: Int?
-
     var camera: PTZCamera? { camera(on: input) }
 
     func camera(on input: Int?) -> PTZCamera? { ptz.pictured(on: input, store) }
-
-    /// The shot coming in while a fade runs, and how far in it is (0 to 1).
-    struct Incoming: Equatable { var input: Int?; var amount: Double; var dip: Bool }
-
-    /// Live shows the fade the way the switcher's output does: Next comes in over Live as
-    /// the transition runs. Only when the transition takes the background (not just a key).
-    var incoming: Incoming? {
-        guard title == "Live" else { return nil }
-        let s = atem.state, me = booth.me
-        guard s.inTransition[me] == true, (s.nextSelection[me] ?? 1) & 1 != 0 else { return nil }
-        return Incoming(input: s.preview[me], amount: min(1, max(0, s.position[me] ?? 0)), dip: s.style[me] == 1)
-    }
 
     /// A source's picture: the camera's own preview, its NDI picture, or its name.
     @ViewBuilder func picture(_ input: Int?, pick: Bool) -> some View {
@@ -108,21 +91,10 @@ struct BusMonitor: View {
         } else if let n = store.ndi(input) {
             NDIVideo(source: n).id(n)
         } else {
-            Text(store.label(input, atem.state))
+            Text(store.label(input))
                 .font(.sans(34, .bold)).foregroundStyle(T.inkMuted)
                 .lineLimit(2).minimumScaleFactor(0.4).multilineTextAlignment(.center).padding(T.s6)
         }
-    }
-
-    var keyOverlays: [String] {
-        let s = atem.state
-        let keys = store.config.keys.filter { k in
-            guard let n = k.ndi, !n.isEmpty, n != store.ndi(input) else { return false }
-            guard k.dsk != nil || (k.me ?? 1) - 1 == booth.me else { return false }
-            return title == "Live" ? k.isOn(s) : k.onNext(s)
-        }
-        var seen = Set<String>()
-        return keys.compactMap(\.ndi).filter { seen.insert($0).inserted }
     }
 
     /// Clicking a person on Next follows them. On Live, a click only switches who an
@@ -136,23 +108,6 @@ struct BusMonitor: View {
         ZStack {
             Color.black
             picture(input, pick: true)
-            if let f = incoming {
-                // A mix is Next laid over Live, more solid as it goes. A dip goes down to
-                // black by halfway, then up to Next.
-                let showNext = f.dip ? f.amount >= 0.5 : true
-                ZStack {
-                    Color.black
-                    if showNext { picture(f.input, pick: false) }
-                }
-                .opacity(f.dip ? (f.amount < 0.5 ? f.amount * 2 : 1) : f.amount)
-                .allowsHitTesting(false)
-                if f.dip, f.amount >= 0.5 { Color.black.opacity((1 - f.amount) * 2).allowsHitTesting(false) }
-            } else if let tail, tail != input {
-                ZStack { Color.black; picture(tail, pick: false) }.allowsHitTesting(false)
-            }
-            // Lower thirds and other keys with an NDI picture, laid over the shot when the
-            // key is on it: on Live when it's on air, on Next when it will be after the take.
-            ForEach(keyOverlays, id: \.self) { n in NDIVideo(source: n, overlay: true).id("key-" + n) }
         }
         // Video is shown square-cornered, the shape of the picture itself.
         .clipShape(Rectangle())
@@ -177,7 +132,7 @@ struct BusMonitor: View {
         }
         .overlay(alignment: .bottomLeading) {
             if camera != nil || store.ndi(input) != nil {
-                Text(store.label(input, atem.state)).font(.sans(15, .semibold)).foregroundStyle(.white)
+                Text(store.label(input)).font(.sans(15, .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 10).frame(height: 28)
                     .background(Capsule().fill(Color.black.opacity(0.6)))
                     .padding(T.s3)
@@ -185,24 +140,17 @@ struct BusMonitor: View {
         }
         .aspectRatio(16 / 9, contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: incoming) { old, new in
-            guard new == nil, let old, old.amount > 0.5, let to = old.input, to != input else { return }
-            tail = to
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { if tail == to { tail = nil } }
-        }
-        .onChange(of: input) { _, _ in tail = nil }
     }
 }
 
 /// The sources a volunteer needs, as big tiles. Tap one to put it on Next.
 struct SourceRow: View {
     @EnvironmentObject var booth: Booth
-    @EnvironmentObject var atem: ATEMClient
     @EnvironmentObject var ptz: PTZController
     @EnvironmentObject var store: ConfigStore
 
     var body: some View {
-        let sources = store.volunteerSources(atem.state)
+        let sources = store.volunteerSources()
         // Centered, so the camera control below sits right under the tiles.
         VStack(alignment: .center, spacing: T.s2) {
             if sources.isEmpty {
@@ -222,17 +170,20 @@ struct SourceRow: View {
 struct SourceTile: View {
     let source: VolunteerSource
     @ObservedObject var tracker = AutoTracker.shared
-    @EnvironmentObject var booth: Booth
-    @EnvironmentObject var atem: ATEMClient
+    @EnvironmentObject var surface: Surface
     @EnvironmentObject var ptz: PTZController
     @EnvironmentObject var store: ConfigStore
 
     var camera: PTZCamera? { ptz.pictured(on: source.input, store) }
-    var isLive: Bool { atem.state.program[booth.me] == source.input }
-    var isNext: Bool { atem.state.preview[booth.me] == source.input }
+    var isLive: Bool { surface.isLive(source.input) }
+    var isNext: Bool { surface.isNext(source.input) }
 
     var body: some View {
-        Button { atem.setPreview(source.input, me: booth.me) } label: {
+        Button {
+            // Tap for Next; Shift and tap puts it on Live, as Shift and its number key does.
+            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true { surface.setProgram(source.input) }
+            else { surface.setPreview(source.input) }
+        } label: {
             ZStack(alignment: .bottomLeading) {
                 if let camera {
                     CameraVideo(camera: camera).id(camera.id)
@@ -242,7 +193,7 @@ struct SourceTile: View {
                     T.surfaceRaised
                 }
                 HStack(spacing: 6) {
-                    Text(store.label(source.input, atem.state)).font(.sans(14, .semibold)).lineLimit(1)
+                    Text(store.label(source.input)).font(.sans(14, .semibold)).lineLimit(1)
                     if isLive { badge("LIVE", T.program) } else if isNext { badge("NEXT", T.preview) }
                     if let camera, AutoTracker.shared.isTracking(camera.id) {
                         Image(systemName: "figure.walk").font(.system(size: 11, weight: .bold)).foregroundStyle(T.accent)
@@ -261,7 +212,11 @@ struct SourceTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .help("Put \(store.label(source.input, atem.state)) on Next")
+        .contextMenu {
+            Button("Put on Next") { surface.setPreview(source.input) }
+            Button("Put on Live, with nothing in between") { surface.setProgram(source.input) }
+        }
+        .help("Put \(store.label(source.input)) on Next. Shift and click puts it on Live.")
     }
 
     func badge(_ s: String, _ c: Color) -> some View {
@@ -273,16 +228,12 @@ struct SourceTile: View {
 
 /// Step 2: frame the camera that's on Next.
 struct FramePanel: View {
-    @EnvironmentObject var booth: Booth
-    @EnvironmentObject var atem: ATEMClient
+    @EnvironmentObject var surface: Surface
     @EnvironmentObject var ptz: PTZController
     @EnvironmentObject var store: ConfigStore
 
     /// The camera on Next, if Next is a camera.
-    var target: PTZCamera? {
-        guard let i = atem.state.preview[booth.me] else { return nil }
-        return ptz.cameras.first { $0.atemInput == i && !$0.host.isEmpty }
-    }
+    var target: PTZCamera? { store.camera(on: surface.preview) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: T.s3) {
@@ -346,14 +297,12 @@ struct CameraSpeedDial: View {
 
 /// Names the camera that exposure and saved shots act on: always the one on Next.
 struct NextCameraHeader: View {
-    @EnvironmentObject var booth: Booth
-    @EnvironmentObject var atem: ATEMClient
-    @EnvironmentObject var ptz: PTZController
+    @EnvironmentObject var surface: Surface
     @EnvironmentObject var store: ConfigStore
 
     var body: some View {
-        let next = atem.state.preview[booth.me]
-        let cam = ptz.cameras.first { $0.atemInput == next && !$0.host.isEmpty }
+        let next = surface.preview
+        let cam = store.camera(on: next)
         HStack(spacing: T.s2) {
             Image(systemName: cam == nil ? "video.slash" : "video.fill").font(.system(size: 13, weight: .semibold))
             Text(cam?.name ?? "No camera on Next").font(.sans(16, .bold))
@@ -362,7 +311,7 @@ struct NextCameraHeader: View {
                     .padding(.horizontal, 6).frame(height: 18)
                     .background(RoundedRectangle(cornerRadius: T.rSM).fill(T.preview))
             } else {
-                Text(store.label(next, atem.state)).font(.sans(13)).foregroundStyle(T.inkSubtle)
+                Text(store.label(next)).font(.sans(13)).foregroundStyle(T.inkSubtle)
             }
         }
         .foregroundStyle(cam == nil ? T.inkMuted : T.ink)
@@ -375,14 +324,11 @@ struct NextCameraHeader: View {
 
 /// Bottom left: exposure for the camera on Next.
 struct ExposurePanel: View {
-    @EnvironmentObject var booth: Booth
-    @EnvironmentObject var atem: ATEMClient
+    @EnvironmentObject var surface: Surface
     @EnvironmentObject var ptz: PTZController
+    @EnvironmentObject var store: ConfigStore
 
-    var target: PTZCamera? {
-        guard let i = atem.state.preview[booth.me] else { return nil }
-        return ptz.cameras.first { $0.atemInput == i && !$0.host.isEmpty }
-    }
+    var target: PTZCamera? { store.camera(on: surface.preview) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: T.s3) {
@@ -627,68 +573,49 @@ struct ExposureControls: View {
     }
 }
 
-/// Take it live.
+/// Take it live, and what's on air now.
 struct TakePanel: View {
-    @EnvironmentObject var booth: Booth
-    @EnvironmentObject var atem: ATEMClient
+    @EnvironmentObject var surface: Surface
     @EnvironmentObject var store: ConfigStore
 
     var body: some View {
-        let me = booth.me
-        let s = atem.state
-        let fading = s.inTransition[me] ?? false
-        let black = s.ftbBlack[me] ?? false
         VStack(alignment: .leading, spacing: T.s3) {
-            // The two ways to take Next live, side by side and the same size.
-            HStack(spacing: T.s2) {
-                Button { atem.auto(me: me) } label: {
-                    VStack(spacing: 2) {
-                        Text(fading ? "FADING" : "FADE").font(.sans(24, .bold))
-                        Text(fading ? "\(store.label(s.program[me], s)) to \(store.label(s.preview[me], s))"
-                                    : "\(String(format: "%.1f", Double(s.mixRate[me] ?? 30) / 30)) s · Return")
-                            .font(.sans(11, .medium)).opacity(0.85).lineLimit(1).minimumScaleFactor(0.7)
-                    }
-                    .foregroundStyle(.white).padding(.horizontal, 4)
-                    .frame(width: 121, height: 92)
-                    .background(RoundedRectangle(cornerRadius: T.rMD).fill(T.program.opacity(fading ? 0.55 : 1)))
-                    // How far the fade has run, along the bottom edge.
-                    .overlay(alignment: .bottomLeading) {
-                        if fading { Rectangle().fill(Color.white).frame(width: 121 * min(1, max(0, s.position[me] ?? 0)), height: 5) }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: T.rMD))
-                    .overlay(RoundedRectangle(cornerRadius: T.rMD).stroke(Color.white.opacity(0.25)))
-                    .contentShape(Rectangle())
+            // One way to take Next live: there is no switcher here to cut or fade.
+            Button { surface.take() } label: {
+                VStack(spacing: 2) {
+                    Text("TAKE").font(.sans(24, .bold))
+                    Text("\(store.label(surface.preview)) to Live · Space")
+                        .font(.sans(11, .medium)).opacity(0.85).lineLimit(1).minimumScaleFactor(0.7)
                 }
-                .buttonStyle(PressStyle())
-                .help("Fade from Live to Next (Return)")
-                Button { atem.cut(me: me) } label: {
-                    VStack(spacing: 2) {
-                        Text("CUT").font(.sans(24, .bold))
-                        Text("Space").font(.sans(11, .medium)).opacity(0.85)
-                    }
-                    .foregroundStyle(T.ink)
-                    .frame(width: 121, height: 92)
-                    .background(RoundedRectangle(cornerRadius: T.rMD).fill(T.surfaceRaised))
-                    .overlay(RoundedRectangle(cornerRadius: T.rMD).stroke(T.lineStrong))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle())
-                .help("Switch to Next instantly (Space)")
+                .foregroundStyle(.white).padding(.horizontal, 4)
+                .frame(width: 250, height: 92)
+                .background(RoundedRectangle(cornerRadius: T.rMD).fill(T.program))
+                .overlay(RoundedRectangle(cornerRadius: T.rMD).stroke(Color.white.opacity(0.25)))
+                .contentShape(Rectangle())
             }
-            // Under them, the things that are on or off: black, then keys such as lower
-            // thirds. Lit while on air, press to turn on or off.
-            LazyVGrid(columns: [GridItem(.fixed(121), spacing: T.s2), GridItem(.fixed(121))], alignment: .leading, spacing: T.s2) {
-                let ftb = s.ftbInTransition[me] ?? false
-                PanelButton(title: "BLACK", subtitle: black ? "IN BLACK" : (ftb ? "FADING" : "OFF"), lit: black || ftb ? T.program : nil,
-                            width: 121, height: 48, titleSize: 14, blink: black) { atem.fadeToBlack(me: me) }
-                    .help(black ? "Fade back up from black" : "Fade everything to black")
-                ForEach(store.config.keys) { k in
-                    let on = k.isOn(s)
-                    PanelButton(title: k.label.uppercased(), subtitle: on ? "ON AIR" : "OFF", lit: on ? T.program : nil,
-                                width: 121, height: 48, titleSize: 13) { k.toggle(atem) }
-                        .help(on ? "Take \(k.label) off (\(k.target))" : "Put \(k.label) on (\(k.target))")
-                }
+            .buttonStyle(PressStyle())
+            .disabled(surface.preview == nil)
+            .help("Take Next to Live (Space). They swap, so the camera that was live is left on Next, ready to frame.")
+
+            VStack(alignment: .leading, spacing: 6) {
+                row("Live", store.label(surface.program), T.program)
+                row("Next", store.label(surface.preview), T.preview)
             }
+            .padding(.horizontal, T.s3).padding(.vertical, T.s2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: T.rMD).fill(T.surfaceSunken))
+            .overlay(RoundedRectangle(cornerRadius: T.rMD).stroke(T.line))
+
+            Text("Shift and a number key puts a camera straight on Live. Churchfront Video only keeps this tally: set your switcher to the same camera.")
+                .font(.sans(10)).foregroundStyle(T.inkSubtle).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    func row(_ which: String, _ name: String, _ color: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(which.uppercased()).font(.sans(9, .bold)).tracking(0.8).foregroundStyle(T.inkSubtle).frame(width: 30, alignment: .leading)
+            Text(name).font(.sans(15, .semibold)).lineLimit(1)
         }
     }
 }

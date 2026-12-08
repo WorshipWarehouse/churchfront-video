@@ -36,8 +36,15 @@ public struct PTZCamera: Codable, Identifiable, Hashable {
     public var host = ""
     public var port: UInt16 = 52381
     public var proto: VISCAProtocol = .sonyUDP
-    /// The ATEM input this camera feeds, so selecting it on preview picks the camera.
-    public var atemInput: Int?
+    /// The source row slot this camera appears on, so putting it on Next picks the camera.
+    public var input: Int?
+    /// What `input` was called while the row was a switcher's inputs. Churchfront Screens and
+    /// CueStack still use this name; it reads and writes `input`.
+    @available(*, deprecated, renamed: "input")
+    public var atemInput: Int? {
+        get { input }
+        set { input = newValue }
+    }
     /// Some VISCA cameras count presets from 1 instead of 0.
     public var firstPreset = 0
     /// Names for preset buttons, by preset number (1 based).
@@ -49,7 +56,7 @@ public struct PTZCamera: Codable, Identifiable, Hashable {
     public var presetOrder: [Int] = []
     public init() {}
 
-    private enum Keys: String, CodingKey { case id, name, host, port, proto, atemInput, firstPreset, presetNames, shots, presetOrder }
+    private enum Keys: String, CodingKey { case id, name, host, port, proto, input, atemInput, firstPreset, presetNames, shots, presetOrder }
 
     /// Lenient, so a camera can be written by hand (or by Claude) in the config file:
     /// only `host` is needed, everything else has a sensible default. The port follows
@@ -61,7 +68,9 @@ public struct PTZCamera: Codable, Identifiable, Hashable {
         host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
         proto = try c.decodeIfPresent(VISCAProtocol.self, forKey: .proto) ?? .sonyUDP
         port = try c.decodeIfPresent(UInt16.self, forKey: .port) ?? proto.defaultPort
-        atemInput = try c.decodeIfPresent(Int.self, forKey: .atemInput)
+        // `atemInput` is the name earlier versions saved this as, when the row was the
+        // switcher's inputs. It still loads so an existing setup file keeps working.
+        input = try c.decodeIfPresent(Int.self, forKey: .input) ?? c.decodeIfPresent(Int.self, forKey: .atemInput)
         firstPreset = try c.decodeIfPresent(Int.self, forKey: .firstPreset) ?? 0
         presetNames = try c.decodeIfPresent([Int: String].self, forKey: .presetNames) ?? [:]
         shots = try c.decodeIfPresent([PTZShot].self, forKey: .shots) ?? []
@@ -1019,11 +1028,15 @@ public final class PTZController: ObservableObject {
         (reportedPresets[c.id] ?? [:]).merging(c.presetNames) { _, mine in mine }
     }
 
-    /// Picks the camera wired to this ATEM input, if there is one.
-    public func follow(atemInput: Int?) {
-        guard let i = atemInput, let c = cameras.first(where: { $0.atemInput == i }), c.id != selected else { return }
-        selected = c.id
+    /// Picks the camera on this source row slot, if there is one.
+    public func follow(input: Int?) {
+        guard let i = input, let c = cameras.first(where: { $0.input == i && !$0.host.isEmpty }) else { return }
+        if c.id != selected { selected = c.id }
     }
+
+    /// The old name for `follow(input:)`, kept for Churchfront Screens and CueStack.
+    @available(*, deprecated, renamed: "follow(input:)")
+    public func follow(atemInput: Int?) { follow(input: atemInput) }
 
     /// Called (on main) with the camera whenever a person or Claude moves it: the joystick,
     /// a shot, a preset or home. Auto tracking uses it to hand the camera straight back.

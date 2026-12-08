@@ -2,7 +2,7 @@ import Foundation
 import Combine
 import CoreGraphics
 import ImageIO
-import CueATEM
+import CueCameras
 
 // Stage scan: before a service, with everyone in place (rehearsal or soundcheck), each Canon
 // camera that isn't on Live goes to a wide shot, CueVideo finds everyone in it, and works out
@@ -144,7 +144,7 @@ final class StageScan: ObservableObject {
     /// Why a camera can't be scanned right now, or nil if it can.
     func blocked(_ c: PTZCamera) -> String? {
         if c.proto != .canonXC || c.host.isEmpty { return "only Canon cameras report where they point" }
-        if let i = c.atemInput, (booth.atem.state.tally[i] ?? 0) & 1 != 0 { return "it's on Live" }
+        if booth.surface.isLive(c.input) { return "it's on Live" }
         if AutoTracker.shared.isTracking(c.id) { return "it's auto tracking" }
         if !booth.ptz.hasControl(c) { return "Churchfront Video doesn't have control of it" }
         return nil

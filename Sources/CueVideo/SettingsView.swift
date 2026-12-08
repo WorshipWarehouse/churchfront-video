@@ -1,40 +1,16 @@
 import SwiftUI
 import AppKit
-import CueATEM
-
-// MARK: - Full switcher page
-
-/// Every switcher control, for experienced operators. Kept out of the Operator view.
-struct SwitcherWindow: View {
-    @EnvironmentObject var booth: Booth
-    @EnvironmentObject var atem: ATEMClient
-    @State private var me = 0
-
-    var body: some View {
-        Page {
-            PageHeader(title: "Full switcher", purpose: "Every control on the switcher. What you press here goes to air like the hardware panel.") {
-                if !atem.state.product.isEmpty { Text(atem.state.product).font(.sans(12)).foregroundStyle(T.inkMuted) }
-                if atem.state.meCount > 1 {
-                    Segments(items: (0..<atem.state.meCount).map { ("M/E \($0 + 1)", $0) }, selection: $me)
-                }
-            }
-            SurfaceView(me: me)
-        }
-        .onAppear { me = booth.me }
-    }
-}
+import CueCameras
 
 // MARK: - Setup page
 
 /// The parts of Setup, as tabs across the top of the page.
 enum SetupPage: String, CaseIterable, Identifiable {
-    case switcher, sources, keys, cameras, tracking, assistant, file
+    case sources, cameras, tracking, assistant, file
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .switcher: return "Switcher"
         case .sources: return "Sources"
-        case .keys: return "Key buttons"
         case .cameras: return "Cameras"
         case .tracking: return "Tracking"
         case .assistant: return "AI assistant"
@@ -43,10 +19,8 @@ enum SetupPage: String, CaseIterable, Identifiable {
     }
     var purpose: String {
         switch self {
-        case .switcher: return "Where the ATEM is, and which mix the operator runs."
-        case .sources: return "The tiles the operator can put on Next, left to right."
-        case .keys: return "On and off buttons under Fade and Cut, such as lower thirds."
-        case .cameras: return "The PTZ cameras, the switcher input each one feeds, and their saved shots."
+        case .sources: return "The cameras the operator can put on Next, left to right."
+        case .cameras: return "The PTZ cameras, how to reach them, and their saved shots."
         case .tracking: return "How auto tracking follows a person."
         case .assistant: return "Let Claude set up and run Churchfront Video for you, in plain words."
         case .file: return "Everything in Setup is saved in one file that people and Claude can edit."
@@ -54,43 +28,34 @@ enum SetupPage: String, CaseIterable, Identifiable {
     }
     var help: String? {
         switch self {
-        case .switcher: return nil
-        case .sources: return "Keys 1 to 9 and 0 pick the tiles in this order. Leave the name blank to use the camera's name or the switcher's. Until any are added, the row shows every camera. For graphics or lyrics, choose the NDI source showing the same picture (in Churchfront Screens, add an NDI output to that screen) so the tile and the Next and Live monitors show it."
-        case .keys: return "Upstream keys cut on and off; DSKs fade at their own rate. Choose an NDI preview with alpha (in Churchfront Screens, send the lower thirds screen to NDI with alpha) to see the key laid over the Next and Live pictures."
-        case .cameras: return "Canon (HTTP) works with no camera settings, reports where the camera points, and shows the presets saved on the camera. Most other cameras speak VISCA over IP (UDP 52381); PTZOptics also takes VISCA over TCP (5678). Set the switcher input each camera is plugged into, so putting it on Next lets the operator move it."
+        case .sources: return "Keys 1 to 9 and 0 pick the tiles in this order. Leave the name blank to use the camera's name. Until any are added, the row shows every camera. A camera with its own preview (Canon) shows that on its tile; any other camera needs an NDI picture here to have one."
+        case .cameras: return "Canon (HTTP) works with no camera settings, reports where the camera points, and shows the presets saved on the camera. Most other cameras speak VISCA over IP (UDP 52381); PTZOptics also takes VISCA over TCP (5678). Put a camera in the operator's row under Sources, so tapping its tile lets the operator move it."
         case .tracking: return "Track (under the joystick) makes a Canon camera follow a person, using its preview picture. It frames them as a shoulders-up, waist-up or full-length follow shot: eyes near the upper third, headroom to suit the shot, lead room on the side they face or walk toward, and gentle eased moves. Zooming by hand keeps tracking and holds the new size. Moving the joystick, a shot or a preset hands the camera back."
-        case .assistant: return "Connecting adds Churchfront Video to the Claude desktop app on this Mac. Claude can then find your switcher and cameras on the network, set them up with you, and run the switcher when you ask. It checks with you before changing anything live. Claude for Mac is free from claude.ai/download."
+        case .assistant: return "Connecting adds Churchfront Video to the Claude desktop app on this Mac. Claude can then find your cameras on the network, set them up with you, and run the cameras when you ask. It checks with you before changing anything live. Claude for Mac is free from claude.ai/download."
         case .file: return "The file is plain JSON. You, the system owner or Claude can edit it directly; Churchfront Video picks up changes within a second. A copy of the last setup that loaded cleanly is kept beside it."
         }
     }
 }
 
 struct SetupTab: View {
-    @EnvironmentObject var booth: Booth
-    @EnvironmentObject var atem: ATEMClient
     @EnvironmentObject var ptz: PTZController
     @EnvironmentObject var store: ConfigStore
-    @AppStorage("setupPage") private var pageRaw = SetupPage.switcher.rawValue
-    @State private var host = ""
+    @AppStorage("setupPage") private var pageRaw = SetupPage.sources.rawValue
 
-    private var page: SetupPage { SetupPage(rawValue: pageRaw) ?? .switcher }
+    private var page: SetupPage { SetupPage(rawValue: pageRaw) ?? .sources }
 
     var body: some View {
         Page {
             PageHeader(title: "Setup", purpose: page.purpose, help: page.help)
             Segments(items: SetupPage.allCases.map { ($0.title, $0.rawValue) }, selection: $pageRaw)
             switch page {
-            case .switcher: switcher
             case .sources: sources
-            case .keys: keyButtons
             case .cameras: cameras
             case .tracking: tracking
             case .assistant: AssistantSetup()
             case .file: configFile
             }
         }
-        .onAppear { host = store.config.atemHost }
-        .onChange(of: store.config.atemHost) { _, h in host = h }
     }
 
     private func labeled<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {
@@ -101,127 +66,62 @@ struct SetupTab: View {
         }
     }
 
-    // MARK: Switcher
-
-    var switcher: some View {
-        Card(title: "ATEM switcher") {
-            labeled("Address") {
-                TextField("IP address", text: $host).textFieldStyle(CueFieldStyle()).frame(width: 200)
-                    .onSubmit { store.update { $0.atemHost = host.trimmingCharacters(in: .whitespaces) } }
-                Button("Connect") { store.update { $0.atemHost = host.trimmingCharacters(in: .whitespaces) } }
-                    .buttonStyle(CueButton(kind: .primary))
-                LinkPill()
-            }
-            labeled("Model") {
-                Text(atem.state.product.isEmpty ? "Unknown until connected" : "\(atem.state.product), protocol \(atem.state.version)")
-                    .font(.sans(13)).foregroundStyle(atem.state.product.isEmpty ? T.inkSubtle : T.ink)
-            }
-            if atem.state.meCount > 1 {
-                labeled("The operator runs") {
-                    Segments(items: (1...atem.state.meCount).map { ("M/E \($0)", $0) },
-                             selection: Binding(get: { store.config.me }, set: { v in store.update { $0.me = v } }))
-                    Text("Live on it now: \(store.label(atem.state.program[store.config.me - 1], atem.state))")
-                        .font(.sans(12)).foregroundStyle(T.inkMuted)
-                }
-            }
-        }
-        .frame(maxWidth: 760, alignment: .leading)
-    }
-
     // MARK: Sources
 
     var sources: some View {
         let chosen = store.config.sources
-        let available = atem.state.busSources.filter { s in !chosen.contains { $0.input == s.id } }
+        let free = ptz.cameras.filter { c in !chosen.contains { $0.input == c.input } }
         return Card {
             HStack(spacing: T.s3) {
-                Col("Key", 30); Col("Switcher input", 200); Col("Name on screen", 200); Col("Picture")
+                Col("Key", 30); Col("Camera", 200); Col("Name on screen", 200); Col("Picture")
                 Spacer()
             }
             if chosen.isEmpty {
-                Text("Nothing added yet, so the row shows every camera.").font(.sans(13)).foregroundStyle(T.inkMuted)
+                Text(ptz.cameras.isEmpty
+                     ? "No cameras yet. Add them under Cameras, then put them in this row."
+                     : "Nothing added yet, so the row shows every camera. Add one below to choose the order and the names.")
+                    .font(.sans(13)).foregroundStyle(T.inkMuted).fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(Array(chosen.enumerated()), id: \.element.input) { i, s in
+            ForEach(Array(chosen.enumerated()), id: \.element.id) { i, s in
                 HStack(spacing: T.s3) {
                     Text(i < 10 ? "\((i + 1) % 10)" : "").font(.sans(13, .bold)).foregroundStyle(T.inkSubtle).frame(width: 30, alignment: .leading)
-                    Text(atem.state.inputs[s.input]?.long ?? "Input \(s.input)").font(.sans(13)).lineLimit(1).frame(width: 200, alignment: .leading)
-                    TextField(store.label(s.input, atem.state), text: Binding(
+                    Text(store.camera(on: s.input)?.name ?? "Source \(s.input)").font(.sans(13)).lineLimit(1).frame(width: 200, alignment: .leading)
+                    TextField(store.label(s.input), text: Binding(
                         get: { s.label ?? "" },
                         set: { v in store.update { c in
                             if let j = c.sources.firstIndex(where: { $0.input == s.input }) { c.sources[j].label = v.isEmpty ? nil : v }
                         } }
                     ))
                     .textFieldStyle(CueFieldStyle()).frame(width: 200)
-                    if ptz.cameras.contains(where: { $0.atemInput == s.input }) {
+                    if let cam = store.camera(on: s.input), cam.proto == .canonXC {
                         Label("The camera's own picture", systemImage: "video").font(.sans(12)).foregroundStyle(T.inkSubtle)
                     } else {
                         NDIPicker(selection: s.ndi, none: "No picture") { v in store.update { c in
                             if let j = c.sources.firstIndex(where: { $0.input == s.input }) { c.sources[j].ndi = v }
                         } }
                         .frame(width: 280)
-                        .help("An NDI source showing what this input carries, such as a Churchfront Screens screen sent to NDI, for its tile and the Next and Live pictures.")
+                        .help("An NDI source showing this camera's picture, such as the camera's own NDI stream, for its tile and the Next and Live monitors.")
                     }
                     Spacer(minLength: 0)
                     IconButton(icon: "chevron.up", help: "Move earlier in the row") { move(s.input, by: -1) }.disabled(i == 0)
                     IconButton(icon: "chevron.down", help: "Move later in the row") { move(s.input, by: 1) }.disabled(i == chosen.count - 1)
-                    IconButton(icon: "trash", help: "Take this tile out of the row") { store.update { $0.sources.removeAll { $0.input == s.input } } }
+                    IconButton(icon: "trash", help: "Take this camera out of the row") { store.update { $0.sources.removeAll { $0.input == s.input } } }
                 }
             }
-            MenuField(text: "Add a source", width: 180, icon: "plus") {
-                ForEach(available) { s in
-                    Button("\(s.long) (\(s.short))") { store.update { $0.sources.append(VolunteerSource(input: s.id)) } }
-                }
+            MenuField(text: "Add a camera", width: 180, icon: "plus") {
+                ForEach(free) { c in Button(c.name) { add(c) } }
             }
-            .disabled(available.isEmpty)
+            .disabled(free.isEmpty)
+            .help(free.isEmpty ? "Every camera is already in the row." : "Add a camera to the end of the operator's row")
         }
     }
 
-    // MARK: Key buttons
-
-    var keyButtons: some View {
-        let s = atem.state
-        func name(_ i: Int?) -> String { i.map { s.inputs[$0]?.long ?? "input \($0)" } ?? "?" }
-        return Card {
-            HStack(spacing: T.s3) {
-                Col("Button label", 180); Col("Key", 110); Col("Fill and key sources", 260); Col("Preview picture")
-                Spacer()
-            }
-            if store.config.keys.isEmpty {
-                Text("No key buttons yet.").font(.sans(13)).foregroundStyle(T.inkMuted)
-            }
-            ForEach(store.config.keys) { k in
-                HStack(spacing: T.s3) {
-                    TextField("Label", text: Binding(get: { k.label }, set: { v in store.update { c in
-                        if let i = c.keys.firstIndex(of: k) { c.keys[i].label = v }
-                    } }))
-                    .textFieldStyle(CueFieldStyle()).frame(width: 180)
-                    Text(k.target).font(.sans(13)).frame(width: 110, alignment: .leading)
-                    Text(k.dsk.map { "\(name(s.dskFill[$0 - 1])) / \(name(s.dskCut[$0 - 1]))" }
-                         ?? "\(name(s.keyFill[(k.me ?? 1) - 1]?[(k.keyer ?? 1) - 1])) / \(name(s.keyCut[(k.me ?? 1) - 1]?[(k.keyer ?? 1) - 1]))")
-                        .font(.sans(12)).foregroundStyle(T.inkMuted).lineLimit(1).frame(width: 260, alignment: .leading)
-                    NDIPicker(selection: k.ndi, none: "No preview") { v in store.update { c in
-                        if let i = c.keys.firstIndex(of: k) { c.keys[i].ndi = v }
-                    } }
-                    .frame(width: 280)
-                    .help("An NDI source with alpha showing this key, such as Churchfront Screens' lower thirds sent to NDI with alpha. It's laid over the Next and Live pictures when the key is on them.")
-                    Spacer(minLength: 0)
-                    IconButton(icon: "trash", help: "Remove this button") { store.update { $0.keys.removeAll { $0 == k } } }
-                }
-            }
-            MenuField(text: "Add a key button", width: 180, icon: "plus") {
-                ForEach(s.keyFill.keys.sorted(), id: \.self) { me in
-                    ForEach((s.keyFill[me] ?? [:]).keys.sorted(), id: \.self) { k in
-                        Button("M/E \(me + 1) Key \(k + 1): \(name(s.keyFill[me]?[k]))") {
-                            store.update { $0.keys.append(KeyButton(label: "Key \(k + 1)", me: me + 1, keyer: k + 1)) }
-                        }
-                    }
-                }
-                ForEach(s.dskFill.keys.sorted(), id: \.self) { d in
-                    Button("DSK \(d + 1): \(name(s.dskFill[d]))") {
-                        store.update { $0.keys.append(KeyButton(label: "DSK \(d + 1)", dsk: d + 1)) }
-                    }
-                }
-            }
+    /// Adds a camera to the end of the row on the next free source number.
+    func add(_ c: PTZCamera) {
+        store.update { cfg in
+            let slot = (cfg.sources.map(\.input).max() ?? 0) + 1
+            if let i = cfg.cameras.firstIndex(where: { $0.id == c.id }) { cfg.cameras[i].input = slot }
+            cfg.sources.append(VolunteerSource(input: slot))
         }
     }
 
@@ -240,7 +140,7 @@ struct SetupTab: View {
         VStack(alignment: .leading, spacing: T.s4) {
             Card {
                 HStack(spacing: T.s2) {
-                    Col("", 10); Col("Name", 120); Col("Address", 140); Col("Control", 170); Col("Port", 64); Col("Switcher input", 170); Col("Presets", 130)
+                    Col("", 10); Col("Name", 120); Col("Address", 140); Col("Control", 170); Col("Port", 64); Col("Tile", 110); Col("Presets", 130)
                     Spacer()
                 }
                 if ptz.cameras.isEmpty {
@@ -353,7 +253,6 @@ struct CameraLoginRow: View {
 }
 
 struct CameraRow: View {
-    @EnvironmentObject var atem: ATEMClient
     @EnvironmentObject var ptz: PTZController
     @Binding var camera: PTZCamera
     let remove: () -> Void
@@ -370,11 +269,9 @@ struct CameraRow: View {
                 }
             }
             TextField("Port", value: $camera.port, format: .number.grouping(.never)).textFieldStyle(CueFieldStyle()).frame(width: 64)
-            MenuField(text: camera.atemInput.map { atem.state.inputs[$0]?.long ?? "Input \($0)" } ?? "No input", width: 170) {
-                Button("No input") { camera.atemInput = nil }
-                ForEach(atem.state.busSources.filter(\.isExternal)) { s in Button(s.long) { camera.atemInput = s.id } }
-            }
-            .help("The switcher input this camera is plugged into")
+            Text(camera.input.map { "Tile \($0)" } ?? "Not in the row").font(.sans(11)).foregroundStyle(T.inkSubtle)
+                .frame(width: 110, alignment: .leading)
+                .help("Which tile of the operator's row this camera is on. Change it under Sources.")
             if camera.proto != .canonXC {
                 MenuField(text: "Count from \(camera.firstPreset)", width: 130) {
                     Button("Count from 0") { camera.firstPreset = 0 }
@@ -490,16 +387,15 @@ struct ShotEditor: View {
 
 // MARK: - Status
 
-/// What CueVideo knows and what it has sent, for whoever is looking after the system.
+/// What CueVideo knows, for whoever is looking after the system.
 struct StatusTab: View {
     @EnvironmentObject var booth: Booth
-    @EnvironmentObject var atem: ATEMClient
     @EnvironmentObject var ptz: PTZController
     @EnvironmentObject var store: ConfigStore
 
     var body: some View {
         Page {
-            PageHeader(title: "Status", purpose: "How Churchfront Video is talking to the switcher and cameras right now.") {
+            PageHeader(title: "Status", purpose: "How Churchfront Video and the cameras are doing right now.") {
                 Button("Copy report") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(StatusReport.text(booth), forType: .string)
@@ -508,7 +404,7 @@ struct StatusTab: View {
                 .help("Copies everything on this page as text, ready to paste to Claude or the system owner")
             }
             HStack(alignment: .top, spacing: T.s4) {
-                Card(title: "Switcher") { grid(StatusReport.switcherRows(booth)) }
+                Card(title: "Live and Next") { grid(StatusReport.surfaceRows(booth)) }
                 Card(title: "Setup file") { grid(StatusReport.configRows(store)) }
             }
             VStack(alignment: .leading, spacing: T.s3) {
@@ -523,20 +419,6 @@ struct StatusTab: View {
                                 }
                             }
                         }
-                    }
-                }
-            }
-            Card(title: "Commands sent to the switcher",
-                 help: "Newest first. Only commands from this Mac show here; the switcher's own panel and other software aren't listed.") {
-                if atem.sentLog.isEmpty {
-                    Text("Nothing sent yet.").font(.sans(12)).foregroundStyle(T.inkSubtle)
-                }
-                ForEach(atem.sentLog.reversed()) { e in
-                    HStack(spacing: T.s3) {
-                        Text(StatusReport.time(e.time)).font(.system(size: 12, design: .monospaced)).foregroundStyle(T.inkSubtle)
-                        Text(e.command).font(.system(size: 12, design: .monospaced)).foregroundStyle(T.inkMuted).frame(width: 44, alignment: .leading)
-                        Text(e.describe(atem.state)).font(.sans(12))
-                        if !e.sent { Text("not sent, switcher offline").font(.sans(11, .semibold)).foregroundStyle(T.warning) }
                     }
                 }
             }
@@ -561,45 +443,18 @@ enum StatusReport {
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"; return f.string(from: d)
     }
 
-    static func switcherRows(_ b: Booth) -> [(String, String)] {
-        let s = b.atem.state
-        let link: String = {
-            switch b.atem.link {
-            case .online: return "Online"
-            case .connecting: return "Connecting"
-            case .offline(let why): return "Offline: \(why)"
-            case .idle: return "Not set up"
-            }
-        }()
-        var rows: [(String, String)] = [
-            ("Connection", "\(link), \(b.atem.host.isEmpty ? "no address" : "\(b.atem.host) UDP 9910")"),
-            ("Model", s.product.isEmpty ? "Unknown until connected" : "\(s.product), protocol \(s.version)"),
-            ("Size", "\(s.meCount) M/E, \(s.keyerCount) keys, \(s.dskCount) DSKs, \(s.auxCount) aux, \(s.inputs.count) sources"),
-            ("The operator runs", "M/E \(b.me + 1)"),
+    static func surfaceRows(_ b: Booth) -> [(String, String)] {
+        let row = b.store.volunteerSources()
+        return [
+            ("Live", b.store.label(b.surface.program)),
+            ("Next", b.store.label(b.surface.preview)),
+            ("Sources", row.isEmpty ? "None set up" : row.map { "\($0.input) \(b.store.label($0.input))" }.joined(separator: ", ")),
+            ("Cameras", b.ptz.cameras.isEmpty ? "None set up" : b.ptz.cameras.map(\.name).joined(separator: ", ")),
+            ("Tracked", AutoTracker.shared.sessions.values.map(\.person).compactMap { $0 }.sorted().joined(separator: ", ")),
         ]
-        for me in 0..<s.meCount {
-            rows.append(("M/E \(me + 1)", "Live \(s.inputs[s.program[me] ?? -1]?.long ?? "?"), Next \(s.inputs[s.preview[me] ?? -1]?.long ?? "?")"
-                         + ((s.ftbBlack[me] ?? false) ? ", faded to black" : "")))
-        }
-        func name(_ i: Int?) -> String { i.map { s.inputs[$0]?.long ?? "input \($0)" } ?? "?" }
-        for me in s.keyFill.keys.sorted() {
-            for k in (s.keyFill[me] ?? [:]).keys.sorted() {
-                rows.append(("M/E \(me + 1) Key \(k + 1)", "fill \(name(s.keyFill[me]?[k])), key \(name(s.keyCut[me]?[k]))"
-                             + ((s.keyOnAir[me]?[k] ?? false) ? ", ON AIR" : "")))
-            }
-        }
-        for d in s.dskFill.keys.sorted() {
-            rows.append(("DSK \(d + 1)", "fill \(name(s.dskFill[d])), key \(name(s.dskCut[d]))" + ((s.dskOnAir[d] ?? false) ? ", ON AIR" : "")))
-        }
-        if s.hasStreaming || s.hasRecording {
-            rows.append(("Stream and record", "\(s.hasStreaming ? (s.streaming ? "streaming" : "not streaming") : "no streaming"), \(s.hasRecording ? (s.recording ? "recording" : "not recording") : "no recording")"))
-        }
-        return rows
     }
 
     static func cameraRows(_ c: PTZCamera, _ b: Booth) -> [(String, String)] {
-        let s = b.atem.state
-        let input = c.atemInput.map { "\(s.inputs[$0]?.long ?? "input \($0)") (input \($0))" } ?? "not set"
         let picture: String = {
             guard c.proto == .canonXC else { return "Not available for VISCA cameras" }
             switch CanonFeedHub.shared.isLive(c) {
@@ -609,13 +464,17 @@ enum StatusReport {
             }
         }()
         let presets = b.ptz.presetNames(c)
+        let tracked = AutoTracker.shared.sessions[c.id].map { t in
+            [t.phase.rawValue, t.size.name.lowercased(), t.person].compactMap { $0 }.joined(separator: ", ")
+        } ?? "Not tracking"
         return [
             ("Camera", c.name),
             ("Address", "\(c.host):\(c.port), \(c.proto.label)"),
             ("Control", b.ptz.online.contains(c.id) ? "Answering\(b.ptz.models[c.id].map { ", \($0)" } ?? "")" : "Not answering"),
-            ("Switcher input", input),
+            ("Source", c.input.map { "\(b.store.label($0)) (tile \($0))" } ?? "not in the row"),
             ("Picture", picture),
-            ("Saved shots", presets.isEmpty ? "None named" : presets.keys.sorted().map { "\($0) \(presets[$0]!)" }.joined(separator: ", ")),
+            ("Tracking", tracked),
+            ("Presets on camera", presets.isEmpty ? "None named" : presets.keys.sorted().map { "\($0) \(presets[$0]!)" }.joined(separator: ", ")),
         ]
     }
 
@@ -629,12 +488,10 @@ enum StatusReport {
 
     /// Everything above as text.
     static func text(_ b: Booth) -> String {
-        var out = "Churchfront Video status, \(Date().formatted(date: .abbreviated, time: .standard))\n\nSWITCHER\n"
-        out += switcherRows(b).map { "\($0.0): \($0.1)" }.joined(separator: "\n")
+        var out = "Churchfront Video status, \(Date().formatted(date: .abbreviated, time: .standard))\n\nLIVE AND NEXT\n"
+        out += surfaceRows(b).map { "\($0.0): \($0.1)" }.joined(separator: "\n")
         out += "\n\nCAMERAS\n"
         out += b.ptz.cameras.map { c in cameraRows(c, b).map { "\($0.0): \($0.1)" }.joined(separator: "\n") }.joined(separator: "\n\n")
-        out += "\n\nCOMMANDS SENT (newest first)\n"
-        out += b.atem.sentLog.reversed().map { "\(time($0.time)) \($0.command) \($0.describe(b.atem.state))\($0.sent ? "" : " [not sent]")" }.joined(separator: "\n")
         out += "\n\nCONFIG\n" + configRows(b.store).map { "\($0.0): \($0.1)" }.joined(separator: "\n")
         if let data = try? Data(contentsOf: b.store.url), let json = String(data: data, encoding: .utf8) { out += "\n\n" + json }
         return out

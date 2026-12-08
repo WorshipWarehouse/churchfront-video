@@ -1,19 +1,16 @@
 import SwiftUI
 import AppKit
-import CueATEM
+import CueCameras
 
-/// What the whole app shares: the switcher, the cameras and the operator's settings.
+/// What the whole app shares: the cameras, the operator's Next and Live, and the setup.
 final class Booth: ObservableObject {
     static let shared = Booth()
-    let atem = ATEMClient()
     let ptz = PTZController(load: ProcessInfo.processInfo.environment["CUEVIDEO_FAKECAMS"] == nil)
+    /// Next and Live, kept by the volunteer. With no switcher to read them from, the app
+    /// keeps its own: a tile puts a source on Next, and Take moves it to Live.
+    let surface = Surface()
     /// The setup, kept in a JSON file people and Claude can edit.
     let store = ConfigStore()
-    @Published var simple = UserDefaults.standard.bool(forKey: "simple") { didSet { UserDefaults.standard.set(simple, forKey: "simple") } }
-    @Published var followPreview = UserDefaults.standard.object(forKey: "followPreview") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(followPreview, forKey: "followPreview") }
-    }
-    @Published var me = 0
     @Published var showSettings = false
     /// Which view the main window shows. It always opens on Operator. Leaving Operator lets
     /// go of the cameras: the joystick or an arrow key may still be held when the view changes.
@@ -32,9 +29,14 @@ final class Booth: ObservableObject {
 
     /// The camera on Next, which the camera controls and the Camera menu act on.
     var cameraOnNext: PTZCamera? {
-        let next = atem.state.preview[me]
-        return ptz.cameras.first { $0.atemInput == next && !$0.host.isEmpty }
+        guard let next = surface.preview else { return nil }
+        return ptz.cameras.first { $0.input == next && !$0.host.isEmpty }
     }
+
+    /// Whether this camera is the one on Live. The joystick, saved shots and a stage scan
+    /// leave it alone, so the shot the congregation is watching can't be moved by accident.
+    func isLive(_ c: PTZCamera) -> Bool { surface.isLive(c.input) }
+
     private var heldArrows: Set<UInt16> = []
     /// The title of the volunteer's window (the WindowGroup in CueVideoApp).
     static let mainWindowTitle = "Churchfront Video"
@@ -47,14 +49,12 @@ final class Booth: ObservableObject {
         ptz.stopDrive()
     }
 
-    var connectedOnce: Bool { !atem.state.inputs.isEmpty }
-
-    /// Keyboard: 1 to 9 and 0 put that tile of the volunteer's source row on Next, shift
-    /// puts it on Live, space cuts, return fades, arrows move the camera on Next.
+    /// Keyboard: 1 to 9 and 0 put that tile of the operator's row on Next, shift puts it on
+    /// Live, space and return take Next to Live, arrows move the camera on Next.
     ///
     /// These only work in the Operator view, and not while it shows a dialog or a popover:
     /// Space or Return in the Engineer view, or on a "Delete this shot?" question, must never
-    /// cut or fade what's live.
+    /// change what's on air.
     func key(_ e: NSEvent, down: Bool) -> Bool {
         guard view == .operate, let w = NSApp.keyWindow, w.title == Booth.mainWindowTitle, w.attachedSheet == nil else {
             releaseArrows()
@@ -65,8 +65,8 @@ final class Booth: ObservableObject {
         let arrows: [UInt16: (Double, Double)] = [123: (-0.6, 0), 124: (0.6, 0), 125: (0, -0.6), 126: (0, 0.6)]
         if let a = arrows[e.keyCode] {
             // Only the camera on Next moves, as with the joystick.
-            let next = atem.state.preview[me]
-            guard ptz.cameras.contains(where: { $0.atemInput == next && $0.id == ptz.selected }) else {
+            let next = surface.preview
+            guard ptz.cameras.contains(where: { $0.input == next && $0.id == ptz.selected }) else {
                 heldArrows.removeAll(); ptz.stopDrive(); return true
             }
             if down { heldArrows.insert(e.keyCode) } else { heldArrows.remove(e.keyCode) }
@@ -78,13 +78,13 @@ final class Booth: ObservableObject {
         }
         guard down, !e.isARepeat else { return down }
         switch e.keyCode {
-        case 49: atem.cut(me: me); return true
-        case 36, 76: atem.auto(me: me); return true
+        // Space, and Return or the keypad's Enter: take Next to Live.
+        case 49, 36, 76: surface.take(); return true
         default: break
         }
         // Q W E R T / A S D F G: the shot deck's tiles, for the camera on Next. [ and ] turn its page.
         if !e.modifierFlags.contains(.option), !e.modifierFlags.contains(.control),
-           let cam = cameraOnNext, (atem.state.tally[cam.atemInput ?? -1] ?? 0) & 1 == 0 {
+           let cam = cameraOnNext, !isLive(cam) {
             let deck = ShotDeckState.shared
             if let slot = ShotDeckState.keyCodes[e.keyCode] { deck.press(slot: slot, camera: cam, ptz); return true }
             if e.keyCode == 33 { deck.turn(cam, by: -1, ptz); return true }
@@ -92,9 +92,9 @@ final class Booth: ObservableObject {
         }
         let digits: [UInt16: Int] = [18: 0, 19: 1, 20: 2, 21: 3, 23: 4, 22: 5, 26: 6, 28: 7, 25: 8, 29: 9]
         if let i = digits[e.keyCode] {
-            let src = store.volunteerSources(atem.state)
+            let src = store.volunteerSources()
             guard i < src.count else { return true }
-            if e.modifierFlags.contains(.shift) { atem.setProgram(src[i].input, me: me) } else { atem.setPreview(src[i].input, me: me) }
+            if e.modifierFlags.contains(.shift) { surface.setProgram(src[i].input) } else { surface.setPreview(src[i].input) }
             return true
         }
         return false
@@ -123,12 +123,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if (n.object as? NSWindow)?.title == Booth.mainWindowTitle { booth.releaseArrows() }
         }
         let env = ProcessInfo.processInfo.environment
-        // Self-tests name their own switcher; otherwise the config file says where it is.
-        if let host = env["CUEVIDEO_HOST"], !host.isEmpty { booth.atem.connect(host, port: env["CUEVIDEO_PORT"].flatMap(UInt16.init) ?? 9910) }
         if let fake = env["CUEVIDEO_FAKECAMS"] {
             var cams: [PTZCamera] = []
             for (i, name) in ["Center", "Left", "Right"].enumerated() {
-                var c = PTZCamera(); c.name = name; c.host = fake; c.port = UInt16(52381 + i); c.atemInput = i + 1
+                var c = PTZCamera(); c.name = name; c.host = fake; c.port = UInt16(52381 + i); c.input = i + 1
                 c.presetNames = [1: "Pulpit", 2: "Wide", 3: "Band"]
                 cams.append(c)
             }
@@ -139,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Claude's way in (through the CueVideo MCP server). Not during self-tests, which
         // may run beside the real app.
         if !booth.store.readOnly { ControlServer.shared.start() }
-        // For screenshots in self-tests: CUEVIDEO_VIEW=engineer or engineer:routing.
+        // For screenshots in self-tests: CUEVIDEO_VIEW=engineer or engineer:setup.
         if let v = env["CUEVIDEO_VIEW"] {
             let parts = v.split(separator: ":").map(String.init)
             if parts.first == "engineer" { booth.show(parts.count > 1 ? EngineerSection(rawValue: parts[1]) ?? .scan : .scan) }
@@ -148,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NDIMonitor.shared.start(src)
         }
         NDIMonitor.shared.scan()
-        if env["CUEVIDEO_FOLLOWTEST"] != nil { SelfTest.followTest() } else if let cams = env["CUEVIDEO_PTZTEST"] { SelfTest.ptzTest(cams) } else if env["CUEVIDEO_REALTEST"] != nil { SelfTest.realTest() } else if env["CUEVIDEO_PROBE"] != nil { SelfTest.probe() } else if env["CUEVIDEO_SELFTEST"] != nil { SelfTest.run() }
+        if env["CUEVIDEO_FOLLOWTEST"] != nil { SelfTest.followTest() } else if let cams = env["CUEVIDEO_PTZTEST"] { SelfTest.ptzTest(cams) } else if env["CUEVIDEO_SELFTEST"] != nil { SelfTest.run() }
     }
 
     /// Quitting stops every camera CueVideo is moving (auto tracking, the joystick, zoom, a
@@ -181,11 +179,10 @@ struct CueVideoApp: App {
     }
 }
 
-/// The menu bar. View opens each page; Switcher and Camera hold what the Operate page's
+/// The menu bar. View opens each page; Surface and Camera hold what the Operate page's
 /// buttons do, so the keys can be found.
 struct BoothCommands: Commands {
     @ObservedObject private var booth = Booth.shared
-    @ObservedObject private var store = Booth.shared.store
     @ObservedObject private var cast = StageCast.shared
 
     var body: some Commands {
@@ -195,24 +192,19 @@ struct BoothCommands: Commands {
         CommandGroup(before: .sidebar) {
             Button("Operate") { booth.view = .operate }.keyboardShortcut("1")
             Button("Stage Scan") { booth.show(.scan) }.keyboardShortcut("s", modifiers: [.command, .shift])
-            Button("Routing") { booth.show(.routing) }.keyboardShortcut("r", modifiers: [.command, .shift])
-            Button("Full Switcher") { booth.show(.switcher) }.keyboardShortcut("k", modifiers: [.command, .shift])
             Button("Setup") { booth.show(.setup) }
             Button("Status") { booth.show(.status) }
             Divider()
         }
-        // Switching and camera commands act only from the Operator view, where the person
-        // can see what they're about to change.
-        CommandMenu("Switcher") {
+        // Taking and camera commands act only from the Operator view, where the person can
+        // see what they're about to change.
+        CommandMenu("Surface") {
             Group {
-            Button("Cut (Space)") { booth.atem.cut(me: booth.me) }
-            Button("Fade (Return)") { booth.atem.auto(me: booth.me) }
-            Button("Fade to Black") { booth.atem.fadeToBlack(me: booth.me) }
-            if !store.config.keys.isEmpty {
-                Divider()
-                ForEach(store.config.keys) { k in
-                    Button("\(k.label) On or Off") { k.toggle(booth.atem) }
-                }
+            Button("Take Next to Live (Space)") { booth.surface.take() }
+            Button("Put Next on Live with nothing in between") { booth.surface.setProgram(booth.surface.preview) }
+            Divider()
+            Button("Put the First Source on Next") {
+                if let first = Booth.shared.store.volunteerSources().first { booth.surface.setPreview(first.input) }
             }
             }
             .disabled(booth.view != .operate)
@@ -244,7 +236,7 @@ extension View {
     /// Everything the app's windows share.
     func booth() -> some View {
         environmentObject(Booth.shared)
-            .environmentObject(Booth.shared.atem)
+            .environmentObject(Booth.shared.surface)
             .environmentObject(Booth.shared.ptz)
             .environmentObject(Booth.shared.store)
             .environmentObject(NDIMonitor.shared)

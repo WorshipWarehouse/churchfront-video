@@ -1,5 +1,5 @@
 import SwiftUI
-import CueATEM
+import CueCameras
 
 /// One place a camera can be sent: a shot saved in CueVideo, or a preset stored on the camera.
 enum DeckItem: Hashable {
@@ -86,8 +86,7 @@ final class ShotDeckState: ObservableObject {
 /// hold one, then drag it, to put it somewhere else on its page.
 /// The Live camera's tab shows its shots, locked: a tap asks before it moves the camera on air.
 struct ShotDeck: View {
-    @EnvironmentObject var booth: Booth
-    @EnvironmentObject var atem: ATEMClient
+    @EnvironmentObject var surface: Surface
     @EnvironmentObject var ptz: PTZController
     @EnvironmentObject var store: ConfigStore
     @ObservedObject var deck = ShotDeckState.shared
@@ -107,8 +106,8 @@ struct ShotDeck: View {
     static let noReading = "The camera didn't report its settings, so the shot wasn't saved. Check that it's answering and try again."
 
     var cams: [PTZCamera] { ptz.cameras.filter { !$0.host.isEmpty } }
-    func onLive(_ c: PTZCamera) -> Bool { c.atemInput.map { (atem.state.tally[$0] ?? 0) & 1 != 0 } ?? false }
-    func onNext(_ c: PTZCamera) -> Bool { c.atemInput != nil && c.atemInput == atem.state.preview[booth.me] }
+    func onLive(_ c: PTZCamera) -> Bool { surface.isLive(c.input) }
+    func onNext(_ c: PTZCamera) -> Bool { surface.isNext(c.input) }
 
     var shown: PTZCamera? {
         if let id = viewingLive, let c = cams.first(where: { $0.id == id }), onLive(c) { return c }
@@ -128,7 +127,7 @@ struct ShotDeck: View {
                 note("Put a camera on Next to see its shots. Tap a camera above.")
             }
         }
-        .onChange(of: atem.state.preview[booth.me]) { _, _ in viewingLive = nil }
+        .onChange(of: surface.preview) { _, _ in viewingLive = nil }
         .alert("Rename shot", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Pulpit", text: $newName)
             Button("Save") { rename() }
@@ -185,7 +184,7 @@ struct ShotDeck: View {
         let count = deck.items(c, ptz).count
         return Button {
             if live { viewingLive = c.id }
-            else if let i = c.atemInput { viewingLive = nil; atem.setPreview(i, me: booth.me) }
+            else if let i = c.input { viewingLive = nil; surface.setPreview(i) }
         } label: {
             HStack(spacing: 6) {
                 Text(c.name).font(.sans(13, .bold)).lineLimit(1)

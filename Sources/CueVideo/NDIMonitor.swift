@@ -3,7 +3,7 @@ import CoreVideo
 import NDIBridge
 import SwiftUI
 
-/// The preview monitor: any NDI source, usually the ATEM's multiview.
+/// The preview monitor: any NDI source, usually a switcher's multiview.
 /// The NDI runtime is loaded when first needed, from NDI Tools.
 final class NDIMonitor: ObservableObject, @unchecked Sendable {
     static let shared = NDIMonitor()
@@ -33,7 +33,7 @@ final class NDIMonitor: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// "BOOTH-MAC.LOCAL (ATEM Multiview)" reads as "ATEM Multiview · booth-mac".
+    /// "BOOTH-MAC.LOCAL (Multiview)" reads as "Multiview · booth-mac".
     static func shortName(_ full: String) -> String {
         guard let open = full.firstIndex(of: "("), full.hasSuffix(")") else { return full }
         let host = full[..<open].trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: ".local", with: "")

@@ -1,5 +1,5 @@
 import XCTest
-import CueATEM
+import CueCameras
 @testable import CueVideo
 
 /// Telling people apart: which person in a new frame is the one being followed.

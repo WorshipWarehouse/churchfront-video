@@ -1,5 +1,5 @@
 import SwiftUI
-import CueATEM
+import CueCameras
 
 struct SmallButton: View {
     let title: String
