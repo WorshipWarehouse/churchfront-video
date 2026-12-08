@@ -1,0 +1,46 @@
+# Builds the real "Churchfront Video.app" and publishes it as a downloadable artifact,
+# so the app can be tried on a Mac without an Xcode setup. Runs on every push (and on
+# demand once this file is on the default branch).
+name: Build app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: Build
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the app bundle
+        run: ./build.sh
+
+      - name: Check the bundle runs
+        run: |
+          set -euo pipefail
+          test -x "Churchfront Video.app/Contents/MacOS/CueVideo"
+          test -x "Churchfront Video.app/Contents/MacOS/cuevideo-mcp"
+          plutil -lint "Churchfront Video.app/Contents/Info.plist"
+          codesign --verify --verbose=2 "Churchfront Video.app"
+
+      - name: Zip the bundle
+        # ditto keeps the bundle's permissions and metadata, which plain zip does not.
+        run: ditto -c -k --sequesterRsrc --keepParent "Churchfront Video.app" "Churchfront-Video.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Churchfront-Video
+          path: Churchfront-Video.zip
+          if-no-files-found: error
+          retention-days: 14
