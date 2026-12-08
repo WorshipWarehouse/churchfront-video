@@ -1,6 +1,5 @@
-# Builds the real "Churchfront Video.app" and publishes it as a downloadable artifact,
-# so the app can be tried on a Mac without an Xcode setup. Runs on every push (and on
-# demand once this file is on the default branch).
+# Builds the real "Churchfront Video.app", publishes it as a downloadable artifact, and runs the
+# camera tests. Runs on every push (and on demand once this file is on the default branch).
 name: Build app
 
 on:
@@ -19,12 +18,33 @@ jobs:
   app:
     name: Build
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
       - name: Build the app bundle
-        run: ./build.sh
+        # Keep the whole log: if this fails, the log and the errors below are the report.
+        run: |
+          set -o pipefail
+          ./build.sh 2>&1 | tee build.log
+
+      - name: Report the compiler errors
+        if: failure()
+        run: |
+          set -euo pipefail
+          test -s build.log || { echo "::error title=Build::No build log was written."; exit 0; }
+          grep -E 'error:' build.log | sort -u | head -60 | while IFS= read -r line; do
+            echo "::error title=Compiler error::${line}"
+          done
+
+      - name: Keep the build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Check the bundle runs
         run: |
@@ -44,3 +64,7 @@ jobs:
           path: Churchfront-Video.zip
           if-no-files-found: error
           retention-days: 14
+
+      - name: Tests
+        # After the artifact, so a failing camera test still leaves an app to try.
+        run: swift test 2>&1 | tee test.log
